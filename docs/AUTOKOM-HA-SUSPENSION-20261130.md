@@ -1,5 +1,9 @@
 # AUTOKOM — suspension temporaire de la haute disponibilité (30 novembre 2026)
 
+## Base du correctif V2
+
+Fusion à trois voies du correctif mono-serveur avec `e16d9bb`, à appliquer au merge `8b3d855` ; les huit conflits sont résolus et les évolutions WireGuard, restauration, estimation des ressources sont conservées. `autokom update` vérifie les marqueurs Git dans le commit distant et la syntaxe des fichiers Python modifiés avant fast-forward. Le CLI déjà cassé doit être réparé par `git pull --ff-only` après publication du correctif.
+
 ## Objectif
 
 Revenir au mode mono-serveur : `instance-20261028-090021` héberge les applications et reste l'unique cible des nouveaux déploiements.
@@ -75,7 +79,7 @@ sudo autokom iac ha teardown --apply --domains-on-main
 Saisir exactement `SUPPRIMER-AUTOKOM-HA` à la confirmation.
 
 Le nettoyage cible uniquement les ressources AUTOKOM HA du projet `plucky-stacker-480421-c4` :
-- autoscaler régional `autokom-ha-autoscaler` ;
+- autoscaler attaché au MIG régional (via `gcloud compute instance-groups managed stop-autoscaling`) ;
 - MIG régional `autokom-ha-rmig` et ses VM `autokom-ha-web-*` ;
 - Load Balancer HTTP/HTTPS, URL map, backends et IP globale `autokom-ha-lb-ip` ;
 - backends, health checks et NEGs applicatifs `ak-*` créés par le contrôleur ;
@@ -87,7 +91,7 @@ La suppression du MIG supprime également ses instances gérées. Le script vér
 
 - Le serveur principal `instance-20261028-090021` ;
 - les applications, conteneurs et données locales du serveur principal ;
-- les domaines DNS et certificats Nginx/Certbot ;
+- les domaines DNS et certificats Nginx/Certbot ; les ressources Certificate Manager (carte, certificat wildcard, autorisation DNS) sont conservées pour réutilisation ;
 - le bucket GCS d'état HA ;
 - le dépôt Artifact Registry et les images ;
 - les templates d'instances et le compte de service HA (sans VM active, sans coût de calcul) ;

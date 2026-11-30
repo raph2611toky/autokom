@@ -24,12 +24,8 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from autokom_ha_registry import metadata_token
-<<<<<<< HEAD
-from autokom_ha_feature import is_enabled as ha_feature_enabled
-=======
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import autokom_ha_dns as ha_dns
->>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
+from autokom_ha_feature import is_enabled as ha_feature_enabled
 
 PROJECT = 'plucky-stacker-480421-c4'
 REGION = 'us-central1'

@@ -145,9 +145,7 @@ def inventory():
         raise TeardownError('VM autokom-ha-web-* non membre sans tag HA : vérifier manuellement avant nettoyage.')
     worker_names = member_names | {item['name'] for item in orphan_workers}
 
-    autoscaler = _gcloud(['compute', 'autoscalers', 'describe', AUTOSCALER,
-                          f'--region={REGION}', '--format=json'],
-                         missing_ok=True, json_output=True)
+    autoscaler = (mig or {}).get('autoscaler') or ((mig or {}).get('status') or {}).get('autoscaler')
 
     forwarding = [r for r in _list('compute', 'forwarding-rules', 'list', '--global')
                   if _name(r) in {'autokom-ha-http', 'autokom-ha-https'}]
@@ -291,14 +289,12 @@ def run(*, apply=False, domains_on_main=False):
 
     # Stop autoscaling first, then remove the regional group and its VMs.
     if doc['autoscaler']:
-        _delete(['compute', 'autoscalers', 'delete', AUTOSCALER,
-                 f'--region={REGION}', '--quiet'], AUTOSCALER)
-    if doc['mig'] and doc['members']:
-        member_names = ','.join(item['name'] for item in doc['members'])
-        _delete(['compute', 'instance-groups', 'managed', 'delete-instances', MIG,
-                 f'--instances={member_names}', f'--region={REGION}',
-                 '--skip-instances-on-validation-error', '--quiet'],
-                'VM gérées du MIG')
+        _delete(['compute', 'instance-groups', 'managed', 'stop-autoscaling', MIG,
+                 f'--region={REGION}', '--quiet'], 'Autoscaler attaché au MIG')
+        refreshed = _gcloud(['compute', 'instance-groups', 'managed', 'describe', MIG,
+                              f'--region={REGION}', '--format=json'], json_output=True)
+        if refreshed.get('autoscaler') or (refreshed.get('status') or {}).get('autoscaler'):
+            raise TeardownError('Autoscaler encore attaché au MIG ; suppression interrompue.')
     if doc['mig']:
         _delete(['compute', 'instance-groups', 'managed', 'delete', MIG,
                  f'--region={REGION}', '--quiet'], MIG)
@@ -349,9 +345,7 @@ def run(*, apply=False, domains_on_main=False):
     mig_after = _gcloud(['compute', 'instance-groups', 'managed', 'describe', MIG,
                          f'--region={REGION}', '--format=json'],
                         missing_ok=True, json_output=True)
-    autoscaler_after = _gcloud(['compute', 'autoscalers', 'describe', AUTOSCALER,
-                                f'--region={REGION}', '--format=json'],
-                               missing_ok=True, json_output=True)
+    autoscaler_after = (mig_after or {}).get('autoscaler') or ((mig_after or {}).get('status') or {}).get('autoscaler')
     remaining_workers = [row for row in _list('compute', 'instances', 'list')
                          if WORKER_RE.fullmatch(_name(row)) and _zone(row).startswith(REGION + '-')]
     if mig_after or autoscaler_after or remaining_workers:

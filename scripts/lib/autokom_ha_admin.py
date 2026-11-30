@@ -211,8 +211,7 @@ def cmd_doctor(args):
     return 2 if critical else 0
 
 def cmd_delivery(args):
-<<<<<<< HEAD
-    """Explicit installation / read-only status of cloud HTTP staging controller."""
+    """Explicit installation / read-only status of the GCP delivery timer."""
     if not ha_feature_enabled() and not args.status:
         if args.apply:
             raise HaError('HA temporairement suspendue : contrôleur cloud non activable.')
@@ -221,9 +220,6 @@ def cmd_delivery(args):
     if args.status and not ha_feature_enabled():
         print('AUTOKOM HA suspendue : rapport de livraison historique conservé, aucun contrôleur actif.')
         return 0
-=======
-    """Explicit installation / read-only status of the GCP delivery timer."""
->>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
     if args.status:
         file = Path('/var/lib/autokom/ha/delivery-status.json')
         if file.is_symlink() or not file.is_file():
@@ -413,18 +409,6 @@ def main(argv=None):
     apps.add_argument('--diagnose', action='store_true',
                       help='Analyser les publications locales exclues du delivery GCP (sudo)')
     apps.add_argument('--worker', default=None, help='Limiter la vue à un worker du MIG')
-<<<<<<< HEAD
-    suspend = commands.add_parser('suspend', help='Désactiver temporairement la HA sans supprimer ses configurations')
-    suspend_mode = suspend.add_mutually_exclusive_group(required=True)
-    suspend_mode.add_argument('--check', action='store_true', help='Afficher le mode et les services HA')
-    suspend_mode.add_argument('--apply', action='store_true', help='Désactiver le mode HA et arrêter ses timers')
-    teardown = commands.add_parser('teardown', help='Supprimer les ressources GCP HA, sans toucher au serveur principal')
-    teardown_mode = teardown.add_mutually_exclusive_group(required=True)
-    teardown_mode.add_argument('--check', action='store_true', help='Inventaire et plan de suppression, sans mutation')
-    teardown_mode.add_argument('--apply', action='store_true', help='Supprimer les ressources HA après confirmation')
-    teardown.add_argument('--domains-on-main', action='store_true',
-                          help='Confirmer que les domaines applicatifs pointent déjà vers le serveur principal')
-=======
     app = commands.add_parser('app', help='Trafic et journaux HTTP d’un domaine sur ses réplicas GCP')
     app.add_argument('hostname')
     app_commands = app.add_subparsers(dest='app_action', required=True)
@@ -438,7 +422,16 @@ def main(argv=None):
     retained.add_argument('--lines', type=int, default=200, help='Nombre de lignes par worker, de 1 à 5000')
     retained.add_argument('--all', action='store_true', help='Journaux courants et rotations encore présentes')
     access.add_argument('--tag', help='Filtrer les lignes retenues par marqueur de benchmark')
->>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
+    suspend = commands.add_parser('suspend', help='Désactiver temporairement la HA sans supprimer ses configurations')
+    suspend_mode = suspend.add_mutually_exclusive_group(required=True)
+    suspend_mode.add_argument('--check', action='store_true', help='Afficher le mode et les services HA')
+    suspend_mode.add_argument('--apply', action='store_true', help='Désactiver le mode HA et arrêter ses timers')
+    teardown = commands.add_parser('teardown', help='Supprimer les ressources GCP HA, sans toucher au serveur principal')
+    teardown_mode = teardown.add_mutually_exclusive_group(required=True)
+    teardown_mode.add_argument('--check', action='store_true', help='Inventaire et plan de suppression, sans mutation')
+    teardown_mode.add_argument('--apply', action='store_true', help='Supprimer les ressources HA après confirmation')
+    teardown.add_argument('--domains-on-main', action='store_true',
+                          help='Confirmer que les domaines applicatifs pointent déjà vers le serveur principal')
     args = p.parse_args(argv)
     if args.action == 'list':
         return cmd_list(args)
@@ -464,16 +457,13 @@ def main(argv=None):
         return upgrade_run(apply=args.apply)
     if args.action == 'apps':
         return cmd_apps(args)
-<<<<<<< HEAD
+    if args.action == 'app':
+        from autokom_ha_traffic import run
+        return run(args)
     if args.action == 'suspend':
         return cmd_suspend(args)
     if args.action == 'teardown':
         return cmd_teardown(args)
-=======
-    if args.action == 'app':
-        from autokom_ha_traffic import run
-        return run(args)
->>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
     return 2
 
 if __name__ == '__main__':

@@ -114,6 +114,29 @@ def _missing_in_commit(root, commit):
     return missing
 
 
+def _validate_target_sources(root, old, new):
+    """Inspect the fetched tree, not the working tree, before fast-forward."""
+    paths = ('scripts', 'platform', 'ansible', 'terraform', 'autokom', 'install.sh')
+    markers = _run(('git', 'grep', '-n', '-I', '-E',
+                    r'^(<<<<<<<( |$)|=======$|>>>>>>>( |$)|\|\|\|\|\|\|\|( |$))',
+                    new, '--', *paths), root, check=False)
+    if markers.returncode == 0:
+        # Only print locations, never the potentially sensitive conflicting text.
+        locations = [':'.join(line.split(':', 3)[:3])
+                     for line in markers.stdout.splitlines()[:20] if line.count(':') >= 3]
+        raise UpdateError('Marqueurs de conflit Git : mise à jour refusée.\n' + '\n'.join(locations))
+    if markers.returncode != 1:
+        raise UpdateError('Vérification des conflits Git impossible : mise à jour refusée.')
+    changed = _git(root, 'diff', '--name-only', '--diff-filter=ACMR', old, new,
+                   '--', '*.py')
+    for name in changed.splitlines():
+        source = _run(('git', 'show', f'{new}:{name}'), root).stdout
+        try:
+            compile(source, name, 'exec')
+        except (SyntaxError, ValueError) as exc:
+            raise UpdateError(f'Syntaxe Python invalide : {name}:{getattr(exc, "lineno", "?")} ; mise à jour refusée.') from exc
+
+
 def _check_target(root, old, new):
     if not new or not re.fullmatch(r"[0-9a-f]{40,64}", new):
         raise UpdateError("Révision Git distante invalide")
@@ -420,6 +443,7 @@ def update(root: Path, *, check=False, preprod=False):
     old = _git(root, "rev-parse", "HEAD")
     new = _git(root, "rev-parse", "FETCH_HEAD")
     _check_target(root, old, new)
+    _validate_target_sources(root, old, new)
     _clean(root)
     if old == new:
         print("AUTOKOM est à jour. Aucun service modifié.")

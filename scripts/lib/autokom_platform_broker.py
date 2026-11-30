@@ -542,18 +542,11 @@ def _docker_deploy_inner(params):
         cloud_delivery = ha_feature_enabled() and params.get('cloud_delivery_requested') is True
         doc={'environment_id':environment,'run_id':rid,'internal_port':port,'port':external_port,
              'name':name,'network':network,'healthcheck':health,**relay,
-<<<<<<< HEAD
+             'image_digest':image, 'restored_image':bool(restore),
              # The central feature gate wins over any stale Django run/configuration.
              # In single-server mode no image is queued for Artifact Registry/MIG.
              'cloud_delivery_requested':cloud_delivery,
              'high_availability_requested':cloud_delivery and params.get('ha_requested') is True,
-=======
-             'image_digest':image, 'restored_image':bool(restore),
-             # Only non-sensitive metadata is mirrored to the private GCP controller.
-             # Existing local sites remain functional without the cloud controller.
-             'cloud_delivery_requested':params.get('cloud_delivery_requested') is True,
-             'high_availability_requested':params.get('ha_requested') is True,
->>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
              'variables_present':bool(variables),
              'memory_mb':mem,'cpu_millicores':cpu}
         if stack_project:
@@ -1937,15 +1930,12 @@ def handle(action,params):
             return {'application': {'status':'UNAVAILABLE','healthy_replicas':0,
                      'http_lb_ready':False,'public_https_ready':False,'requested_replicas':1}}
         env=valid_id(params.get('environment_id'))
-<<<<<<< HEAD
-        if not ha_feature_enabled():
-            return {'application':{'status':'HA_SUSPENDED','healthy_replicas':0,
-                    'requested_replicas':1,'http_lb_ready':False,'public_https_ready':False}}
-=======
         if preview.policy(STATE, env):
             return {'application': {'status':'UNAVAILABLE','healthy_replicas':0,
                      'http_lb_ready':False,'public_https_ready':False,'requested_replicas':1}}
->>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
+        if not ha_feature_enabled():
+            return {'application':{'status':'HA_SUSPENDED','healthy_replicas':0,
+                    'requested_replicas':1,'http_lb_ready':False,'public_https_ready':False}}
         path=Path('/var/lib/autokom/ha/delivery-status.json')
         default={'status':'NOT_DEPLOYED','healthy_replicas':0,'http_lb_ready':False,
                  'public_https_ready':False,'requested_replicas':1}

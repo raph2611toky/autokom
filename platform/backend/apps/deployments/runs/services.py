@@ -31,15 +31,11 @@ def get_final_config(env):
 
 
 def effective_replicas(env, plan, cfg=None):
-<<<<<<< HEAD
     # Temporary single-server mode: legacy configurations requesting HA remain
     # deployable locally instead of blocking an otherwise valid release.
     if not getattr(settings, 'AUTOKOM_HA_ENABLED', False):
         return 1
-    if cfg is None or not getattr(cfg, 'high_availability_requested', False):
-=======
     if getattr(env, 'wireguard_only', False) or cfg is None or not getattr(cfg, 'high_availability_requested', False):
->>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
         return 1
     if getattr(settings, 'AUTOKOM_PLATFORM_PREPROD', False):
         raise DeploymentConflict('Le MIG de production ne peut pas être utilisé par cette instance de préproduction.')

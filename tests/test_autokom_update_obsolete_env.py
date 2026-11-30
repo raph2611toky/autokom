@@ -73,6 +73,32 @@ class UpdateRemovalGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(update.UpdateError, 'incomplète'):
             update._check_target(self.root, self.old, new)
 
+    def test_committed_conflict_is_refused_before_fast_forward(self):
+        path = self.root / 'scripts/lib/critical_service.py'
+        path.write_text('<<<<<<< HEAD\nx = 1\n=======\nx = 2\n>>>>>>> remote\n')
+        git(self.root, 'add', '.')
+        git(self.root, 'commit', '-qm', 'bad merge')
+        new = git(self.root, 'rev-parse', 'HEAD')
+        with self.assertRaisesRegex(update.UpdateError, 'Marqueurs de conflit'):
+            update._validate_target_sources(self.root, self.old, new)
+
+    def test_invalid_python_is_refused(self):
+        path = self.root / 'scripts/lib/critical_service.py'
+        path.write_text('def invalid(:\n')
+        git(self.root, 'add', '.')
+        git(self.root, 'commit', '-qm', 'invalid python')
+        new = git(self.root, 'rev-parse', 'HEAD')
+        with self.assertRaisesRegex(update.UpdateError, 'Syntaxe Python invalide'):
+            update._validate_target_sources(self.root, self.old, new)
+
+    def test_valid_changed_python_is_accepted(self):
+        path = self.root / 'scripts/lib/critical_service.py'
+        path.write_text('value = 1\n')
+        git(self.root, 'add', '.')
+        git(self.root, 'commit', '-qm', 'valid python')
+        new = git(self.root, 'rev-parse', 'HEAD')
+        self.assertIsNone(update._validate_target_sources(self.root, self.old, new))
+
     def test_only_one_explicit_exception(self):
         self.assertEqual(update.APPROVED_NON_CORE_REMOVALS,
                          frozenset({'scripts/dev/platform-runtime.env.example'}))

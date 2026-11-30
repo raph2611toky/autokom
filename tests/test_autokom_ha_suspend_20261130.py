@@ -53,7 +53,9 @@ def test_backend_and_runtime_force_single_server_when_flag_is_off():
     broker = (ROOT / 'scripts/lib/autokom_platform_broker.py').read_text()
     assert "AUTOKOM_HA_ENABLED = env_bool('AUTOKOM_HA_ENABLED', False)" in settings
     assert "if not getattr(settings, 'AUTOKOM_HA_ENABLED', False):" in runs
-    assert "'cloud_delivery_requested':bool(settings.AUTOKOM_HA_ENABLED)" in worker
+    assert "'cloud_delivery_requested':bool(settings.AUTOKOM_HA_ENABLED and not private_preview" in worker
+    assert 'timeout=(880 if private_preview else 280)' in worker
+    assert "'image_digest':image, 'restored_image':bool(restore)" in broker
     assert "cloud_delivery = ha_feature_enabled() and params.get('cloud_delivery_requested') is True" in broker
     assert "'high_availability_requested':cloud_delivery and params.get('ha_requested') is True" in broker
 

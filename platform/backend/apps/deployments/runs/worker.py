@@ -2,10 +2,7 @@
 import logging
 import re
 import time
-<<<<<<< HEAD
-=======
 from datetime import timedelta
->>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -436,16 +433,10 @@ def _release_docker_and_proxy(run, *, stack=None, stack_role=None, restore=None)
         # Declarative cloud migration: STANDARD is one GCP worker by default;
         # HA is explicitly requested and requires its active paid entitlement.
         # Neither choice changes the validated local release transaction.
-<<<<<<< HEAD
-        'cloud_delivery_requested':bool(settings.AUTOKOM_HA_ENABLED),
-        'ha_requested':bool(settings.AUTOKOM_HA_ENABLED and
+        'cloud_delivery_requested':bool(settings.AUTOKOM_HA_ENABLED and not private_preview and not getattr(settings, 'AUTOKOM_PLATFORM_PREPROD', False)),
+        'ha_requested':bool(settings.AUTOKOM_HA_ENABLED and not private_preview and not getattr(settings, 'AUTOKOM_PLATFORM_PREPROD', False) and
                             run.configuration.high_availability_requested),
-    },timeout=280)
-=======
-        'cloud_delivery_requested':not getattr(settings, 'AUTOKOM_PLATFORM_PREPROD', False),
-        'ha_requested':bool(run.configuration.high_availability_requested),
     },timeout=(880 if private_preview else 280))
->>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
     add_log(run, 'AUTOKOM_TECH:release:Docker · conteneur et contrôle HTTP interne validés.', level='TECH')
     add_customer_trace(run, 'release', 'docker', 'Réponse HTTP interne conforme : la nouvelle version est candidate à l’activation HTTPS.')
     if run.mode_snapshot == 'DEVSECOPS' and PipelineStageRun.objects.filter(deployment=run, stage_key='dast').exists():
