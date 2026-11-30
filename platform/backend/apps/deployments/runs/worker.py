@@ -2,6 +2,7 @@
 import logging
 import re
 import time
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.db.models import Max, Q
@@ -427,8 +428,9 @@ def _release_docker_and_proxy(run, *, stack=None, stack_role=None):
         # Declarative cloud migration: STANDARD is one GCP worker by default;
         # HA is explicitly requested and requires its active paid entitlement.
         # Neither choice changes the validated local release transaction.
-        'cloud_delivery_requested':True,
-        'ha_requested':bool(run.configuration.high_availability_requested),
+        'cloud_delivery_requested':bool(settings.AUTOKOM_HA_ENABLED),
+        'ha_requested':bool(settings.AUTOKOM_HA_ENABLED and
+                            run.configuration.high_availability_requested),
     },timeout=280)
     add_log(run, 'AUTOKOM_TECH:release:Docker · conteneur et contrôle HTTP interne validés.', level='TECH')
     add_customer_trace(run, 'release', 'docker', 'Réponse HTTP interne conforme : la nouvelle version est candidate à l’activation HTTPS.')

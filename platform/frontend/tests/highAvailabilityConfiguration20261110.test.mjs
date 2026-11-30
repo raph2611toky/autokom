@@ -9,9 +9,9 @@ const form = {
   frontendProfile:'vite',advancedBuild:{profile:'vite'},
 }
 
-test('HA demandée : persistée dans la configuration Vite, sans paramètre de replicas client',()=>{
+test('mode mono-serveur : une ancienne demande HA est neutralisée dans la configuration Vite',()=>{
   const cfg=toBackendConfiguration({...form,highAvailability:true})
-  assert.equal(cfg.high_availability_requested,true)
+  assert.equal(cfg.high_availability_requested,false)
   assert.equal(cfg.build_method,'STATIC')
   assert.equal(Object.hasOwn(cfg,'replicas'),false)
   assert.equal(Object.hasOwn(cfg,'internal_port'),false)
@@ -22,25 +22,25 @@ test('choix standard : FALSE explicite, pas de HA implicite',()=>{
   assert.equal(cfg.high_availability_requested,false)
 })
 
-test('Dockerfile personnalisé : demande HA conservée sans passer par settings libres',()=>{
+test('Dockerfile personnalisé : demande HA neutralisée sans passer par settings libres',()=>{
   const cfg=toBackendConfiguration({branch:'main',workdir:'./',pipelineMode:'devops',
     highAvailability:true,advancedBuild:{}})
-  assert.equal(cfg.high_availability_requested,true)
+  assert.equal(cfg.high_availability_requested,false)
   assert.equal(cfg.build_method,'DOCKERFILE')
   assert.equal(Object.hasOwn(cfg.settings||{},'high_availability_requested'),false)
 })
 
-test('édition : choix conservé depuis Django, et non supposé activé',()=>{
+test('édition : ancienne demande HA masquée en mode mono-serveur',()=>{
   const fromServer=remoteProjectToForm({project:{id:'p',organization:'o',name:'portfolio',repository_name:'x/portfolio',
     repository_url:'https://github.com/x/portfolio', repository_external_id:123, default_branch:'main'},
     environment:{id:'e',slug:'production'},
     configurations:[{branch:'main',high_availability_requested:true,settings:{frontend_profile:'vite'}}],variables:[]})
-  assert.equal(fromServer.highAvailability,true)
-  assert.equal(fromServer.pricingPlan,'pro')
+  assert.equal(fromServer.highAvailability,false)
+  assert.equal(fromServer.pricingPlan,'free')
 })
 
 test('le formulaire stack transmet au backend une demande explicite sans créer de répliques locales',()=>{
   const source=readFileSync(new URL('../src/pages/StackDeploy.jsx', import.meta.url),'utf8')
-  assert.match(source,/high_availability_requested:highAvailability/)
-  assert.match(source,/setHighAvailability\(Boolean\(existing\?\.high_availability_requested\) && Boolean\(accountResponse\?\.subscription\?\.ha_available\)\)/)
+  assert.match(source,/high_availability_requested:false/)
+  assert.match(source,/Haute disponibilité temporairement suspendue/)
 })

@@ -34,6 +34,8 @@ REQUIRED_CORE = (
     "install.sh",
     "scripts/lib/autokom_cli.py",
     "scripts/lib/autokom_private_update.py",
+    "scripts/lib/autokom_ha_feature.py",
+    "scripts/ha/autokom_ha_teardown.py",
     "scripts/lib/autokom_security.py",
     "scripts/lib/services.py",
     "scripts/lib/tools_registry.py",
@@ -337,6 +339,10 @@ def _sync_ha_workers_after_update(root, old, new, *,
                                   production_root=Path('/opt/autokom/source')):
     """Opt-in rolling update. Never run on developers' machines by accident."""
     if root != production_root or not timer.is_file() or timer.is_symlink():
+        return
+    from autokom_ha_feature import is_enabled as ha_feature_enabled
+    if not ha_feature_enabled():
+        print('AUTOKOM HA : synchronisation MIG ignorée (mode serveur principal).')
         return
     relevant = (
         'terraform/modules/gcp_regional_ha/files/worker-agent.py',

@@ -30,7 +30,7 @@ def test_root_owned_queue_and_no_symlink(tmp_path):
     if __import__('os').geteuid() != 0:
         pytest.skip('Root owned queue test')
     path = tmp_path / (RID + '.json')
-    path.write_text(json.dumps({'run_id': RID, 'environment_id': EID}))
+    path.write_text(json.dumps({'run_id': RID, 'environment_id': EID, 'cloud_delivery_requested': True}))
     assert _safe_file(path)['run_id'] == RID
     link = tmp_path / 'link.json'
     link.symlink_to(path)
@@ -41,7 +41,7 @@ def test_root_owned_queue_and_no_symlink(tmp_path):
 def test_active_run_release_binding(tmp_path):
     env = tmp_path / EID
     env.mkdir()
-    (env/'current.json').write_text(json.dumps({'run_id': RID, 'environment_id': EID}))
+    (env/'current.json').write_text(json.dumps({'run_id': RID, 'environment_id': EID, 'cloud_delivery_requested': True}))
     assert _active_run(EID, RID, tmp_path)
     assert not _active_run(EID, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', tmp_path)
 
@@ -55,9 +55,9 @@ def test_process_existing_digest_no_push(tmp_path, monkeypatch):
     root = tmp_path / 'root'
     queue.mkdir()
     (root / EID).mkdir(parents=True)
-    (root / EID / 'current.json').write_text(json.dumps({'run_id': RID, 'environment_id': EID}))
+    (root / EID / 'current.json').write_text(json.dumps({'run_id': RID, 'environment_id': EID, 'cloud_delivery_requested': True}))
     entry = queue / (RID + '.json')
-    entry.write_text(json.dumps({'run_id': RID, 'environment_id': EID}))
+    entry.write_text(json.dumps({'run_id': RID, 'environment_id': EID, 'cloud_delivery_requested': True}))
     monkeypatch.setattr(a, 'registry_manifest_digest', lambda _image, _token: 'sha256:' + 'a' * 64)
     monkeypatch.setattr(a, 'publish', lambda *_args, **_kwargs: pytest.fail('Must not repush existing digest'))
     value = process_one(entry, token='x', queue=queue, results=result, root=root)
@@ -73,7 +73,7 @@ def test_rolled_back_run_is_not_promoted(tmp_path, monkeypatch):
     queue = tmp_path / 'queue'
     queue.mkdir()
     item = queue / (RID + '.json')
-    item.write_text(json.dumps({'run_id': RID, 'environment_id': EID}))
+    item.write_text(json.dumps({'run_id': RID, 'environment_id': EID, 'cloud_delivery_requested': True}))
     monkeypatch.setattr(a, 'registry_manifest_digest', lambda *_: pytest.fail('No remote call on rollback'))
     with pytest.raises(QueueError):
         process_one(item, token='x', queue=queue, results=tmp_path/'results', root=tmp_path/'empty')
@@ -124,7 +124,7 @@ def test_existing_release_auto_discovered(tmp_path):
     root = tmp_path / 'runtime'
     folder = root / EID
     folder.mkdir(parents=True)
-    (folder / 'current.json').write_text(json.dumps({'run_id': RID, 'environment_id': EID}))
+    (folder / 'current.json').write_text(json.dumps({'run_id': RID, 'environment_id': EID, 'cloud_delivery_requested': True}))
     artifacts = tmp_path / 'artifacts'
     artifacts.mkdir()
     (artifacts / (RID + '.tar')).write_bytes(b'placeholder')

@@ -36,6 +36,7 @@ import urllib.request
 import threading
 import autokom_internal_ingress as ingress
 from autokom_customer_diagnostics import capture as capture_customer_diagnostics, read as read_customer_diagnostics
+from autokom_ha_feature import is_enabled as ha_feature_enabled
 
 logger = logging.getLogger('autokom.runtime.broker')
 SOCKET = Path('/run/autokom/platform-control.sock')
@@ -409,12 +410,13 @@ def _docker_deploy_inner(params):
             failure_reason = 'healthcheck_no_http'
             raise BrokerError('AUTOKOM_CONTAINER_HEALTHCHECK_FAILED: L’application ne répond pas sur son port interne. '                               'Consulter le diagnostic du run ; ancienne version conservée.')
         previous=_load_state(environment)
+        cloud_delivery = ha_feature_enabled() and params.get('cloud_delivery_requested') is True
         doc={'environment_id':environment,'run_id':rid,'internal_port':port,'port':external_port,
              'name':name,'network':network,'healthcheck':health,**relay,
-             # Only non-sensitive metadata is mirrored to the private GCP controller.
-             # Existing local sites remain functional without the cloud controller.
-             'cloud_delivery_requested':params.get('cloud_delivery_requested') is True,
-             'high_availability_requested':params.get('ha_requested') is True,
+             # The central feature gate wins over any stale Django run/configuration.
+             # In single-server mode no image is queued for Artifact Registry/MIG.
+             'cloud_delivery_requested':cloud_delivery,
+             'high_availability_requested':cloud_delivery and params.get('ha_requested') is True,
              'variables_present':bool(variables),
              'memory_mb':mem,'cpu_millicores':cpu}
         if stack_project:
@@ -537,6 +539,9 @@ def _commit(params):
     # artifact mirroring queue, never an HA activation or a client DNS cutover.
     # A registry outage must not roll back a validated local release.
     try:
+        current = _load_state(env)
+        if not (ha_feature_enabled() and current and current.get('cloud_delivery_requested') is True):
+            return {'committed': True, 'cloud_publishing': False}
         queue = Path('/var/lib/autokom/ha/publish-queue')
         if queue.is_symlink():
             raise BrokerError('HA publication queue symlink denied')
@@ -1561,6 +1566,9 @@ def handle(action,params):
     if action=='runtime.deprovision':return _runtime_lock_call(_deprovision_environment,params)
     if action=='ha.application.status':
         env=valid_id(params.get('environment_id'))
+        if not ha_feature_enabled():
+            return {'application':{'status':'HA_SUSPENDED','healthy_replicas':0,
+                    'requested_replicas':1,'http_lb_ready':False,'public_https_ready':False}}
         path=Path('/var/lib/autokom/ha/delivery-status.json')
         default={'status':'NOT_DEPLOYED','healthy_replicas':0,'http_lb_ready':False,
                  'public_https_ready':False,'requested_replicas':1}

@@ -444,6 +444,7 @@ User={USER}
 Group={USER}
 WorkingDirectory={BACKEND}
 EnvironmentFile={ENV_FILE}
+EnvironmentFile=-/etc/autokom/secrets/ha-mode.env
 ExecStart={VENV}/bin/gunicorn config.wsgi:application --bind 127.0.0.1:{port} --workers {workers} --timeout 90 --access-logfile - --error-logfile -
 Restart=on-failure
 RestartSec=5

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import transaction
 from rest_framework.views import APIView
 from rest_framework.parsers import JSONParser
@@ -151,6 +152,6 @@ class ConfigurationOffersAPIView(APIView):
                     if entitlement else None,
                 'ha_option': ({'status': ha_option.status,
                                'desired_replicas': ha_option.desired_replicas}
-                              if ha_option else None)}, 'Offres et limites disponibles.')
+                              if settings.AUTOKOM_HA_ENABLED and ha_option else None)}, 'Offres et limites disponibles.')
         except Exception as exc:
             return handle_error(exc, 'config_offers')

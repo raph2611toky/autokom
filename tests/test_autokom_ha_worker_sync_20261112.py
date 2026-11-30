@@ -8,6 +8,11 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys_path_added = str(ROOT / 'scripts/lib')
+import sys
+if sys_path_added not in sys.path:
+    sys.path.insert(0, sys_path_added)
+import autokom_ha_feature
 
 
 def load(name, path):
@@ -103,10 +108,22 @@ class WorkerSyncTests(unittest.TestCase):
             script.write_text('pass\n')
             timer = root / 'activated.timer'
             timer.write_text('timer')
-            with mock.patch.object(PRIVATE, '_git', return_value='terraform/modules/gcp_regional_ha/files/worker-agent.py\n'), \
+            with mock.patch.object(autokom_ha_feature, 'is_enabled', return_value=True), \
+                 mock.patch.object(PRIVATE, '_git', return_value='terraform/modules/gcp_regional_ha/files/worker-agent.py\n'), \
                  mock.patch.object(PRIVATE.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
                 PRIVATE._sync_ha_workers_after_update(root, 'old', 'new', timer=timer, production_root=root)
                 self.assertEqual(run.call_args.args[0][1:], [str(script), '--apply'])
+
+    def test_git_update_ha_hook_skips_when_feature_is_suspended(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            timer = root / 'activated.timer'
+            timer.write_text('timer')
+            with mock.patch.object(autokom_ha_feature, 'is_enabled', return_value=False), \
+                 mock.patch.object(PRIVATE, '_git', return_value='terraform/modules/gcp_regional_ha/files/worker-agent.py\n'), \
+                 mock.patch.object(PRIVATE.subprocess, 'run') as run:
+                PRIVATE._sync_ha_workers_after_update(root, 'old', 'new', timer=timer, production_root=root)
+                run.assert_not_called()
 
 
 class RemoteApplyTests(unittest.TestCase):

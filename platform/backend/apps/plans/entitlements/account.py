@@ -39,7 +39,7 @@ def account_status(user):
                 'ha_available': False, 'active': False, 'period': None, 'expires_at': None,
                 'can_subscribe': enabled_for(user), 'receipt': None}
     return {'plan': receipt.plan_code, 'plan_name': 'Professionnel' if receipt.plan_code == 'pro' else 'Essentiel',
-            'max_instances': row['instances'], 'ha_available': receipt.plan_code == 'pro',
+            'max_instances': row['instances'], 'ha_available': bool(settings.AUTOKOM_HA_ENABLED and receipt.plan_code == 'pro'),
             'active': True, 'period': receipt.period, 'expires_at': receipt.expires_at.isoformat(),
             'can_subscribe': enabled_for(user),
             'receipt': {'reference': receipt.reference, 'amount_display_ariary': receipt.amount_ariary,

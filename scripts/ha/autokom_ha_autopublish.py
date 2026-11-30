@@ -18,6 +18,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from autokom_ha_feature import is_enabled as ha_feature_enabled
+
 from autokom_ha_registry import (PROJECT, REGION, REPO, PromotionError,
                                  image_tag, metadata_token, check_repository,
                                  metadata_identity, registry_manifest_digest,
@@ -63,7 +66,8 @@ def _active_run(environment_id: str, run_id: str, root: Path = ROOT) -> bool:
         return False
     try:
         value = json.loads(state.read_text(encoding='utf-8'))
-        return value.get('environment_id') == environment_id and value.get('run_id') == run_id
+        return (value.get('environment_id') == environment_id and value.get('run_id') == run_id and
+                value.get('cloud_delivery_requested') is True)
     except (ValueError, OSError, AttributeError):
         return False
 
@@ -133,7 +137,8 @@ def discover_local_releases(root: Path = ROOT, queue: Path = QUEUE,
                 continue
             doc = json.loads(file.read_text(encoding='utf-8'))
             rid = _valid_uuid(doc.get('run_id'))
-            if doc.get('environment_id') != folder.name:
+            if (doc.get('environment_id') != folder.name or
+                    doc.get('cloud_delivery_requested') is not True):
                 continue
         except (ValueError, OSError, QueueError, AttributeError):
             continue
@@ -199,6 +204,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='AUTOKOM automatic image promotion worker')
     parser.add_argument('--check', action='store_true', help='Readonly queue inventory')
     args = parser.parse_args(argv)
+    if not ha_feature_enabled():
+        print('AUTOKOM HA suspendue : aucune image ne sera publiée vers Artifact Registry.')
+        return 0
     if os.geteuid() != 0 and not args.check:
         parser.error('Run service as root')
     LOCK.parent.mkdir(parents=True, exist_ok=True)

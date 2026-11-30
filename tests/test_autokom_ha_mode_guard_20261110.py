@@ -37,14 +37,14 @@ class FakeObjects:
 def test_standard_does_not_implicitly_enable_paid_ha_option():
     FakeOption.objects=FakeObjects(types.SimpleNamespace(status='ACTIVE'))
     f=load_function('platform/backend/apps/deployments/runs/services.py','effective_replicas',
-                    {'HighAvailabilityOption':FakeOption,'DeploymentConflict':DeploymentConflict})
+                    {'HighAvailabilityOption':FakeOption,'DeploymentConflict':DeploymentConflict,'settings':types.SimpleNamespace(AUTOKOM_HA_ENABLED=True)})
     assert f(object(),object(),types.SimpleNamespace(high_availability_requested=False))==1
 
 
 def test_ha_pending_option_does_not_silently_deploy_single():
     FakeOption.objects=FakeObjects(types.SimpleNamespace(status='PENDING'))
     f=load_function('platform/backend/apps/deployments/runs/services.py','effective_replicas',
-                    {'HighAvailabilityOption':FakeOption,'DeploymentConflict':DeploymentConflict})
+                    {'HighAvailabilityOption':FakeOption,'DeploymentConflict':DeploymentConflict,'settings':types.SimpleNamespace(AUTOKOM_HA_ENABLED=True)})
     import pytest
     with pytest.raises(DeploymentConflict,match='option non active'):
         f(object(),object(),types.SimpleNamespace(high_availability_requested=True))
@@ -53,9 +53,17 @@ def test_ha_pending_option_does_not_silently_deploy_single():
 def test_ha_active_uses_one_local_safe_candidate_and_two_cloud_replicas():
     FakeOption.objects=FakeObjects(types.SimpleNamespace(status='ACTIVE', expires_at=None))
     f=load_function('platform/backend/apps/deployments/runs/services.py','effective_replicas',
-                    {'HighAvailabilityOption':FakeOption,'DeploymentConflict':DeploymentConflict})
+                    {'HighAvailabilityOption':FakeOption,'DeploymentConflict':DeploymentConflict,'settings':types.SimpleNamespace(AUTOKOM_HA_ENABLED=True)})
     import pytest
     # Local Docker is never asked to create two fake replicas on one host.
+    assert f(object(),object(),types.SimpleNamespace(high_availability_requested=True)) == 1
+
+
+def test_temporarily_disabled_ha_forces_one_local_replica_even_for_legacy_config():
+    FakeOption.objects=FakeObjects(types.SimpleNamespace(status='ACTIVE', expires_at=None))
+    f=load_function('platform/backend/apps/deployments/runs/services.py','effective_replicas',
+                    {'HighAvailabilityOption':FakeOption,'DeploymentConflict':DeploymentConflict,
+                     'settings':types.SimpleNamespace(AUTOKOM_HA_ENABLED=False)})
     assert f(object(),object(),types.SimpleNamespace(high_availability_requested=True)) == 1
 
 

@@ -1,3 +1,4 @@
+from django.conf import settings
 from rest_framework import serializers
 from apps.projects.configurations.models import DeploymentConfig
 from apps.projects.common import safe_relative_path
@@ -11,6 +12,12 @@ class DeploymentConfigSerializer(serializers.ModelSerializer):
                   'build_command', 'start_command', 'output_directory',
                   'healthcheck_path', 'auto_deploy', 'auto_deploy_branch', 'high_availability_requested', 'settings', 'created_at')
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not settings.AUTOKOM_HA_ENABLED:
+            data['high_availability_requested'] = False
+        return data
 
 
 class DeploymentConfigWriteSerializer(serializers.Serializer):
@@ -31,6 +38,10 @@ class DeploymentConfigWriteSerializer(serializers.Serializer):
     settings = serializers.DictField(required=False)
 
     def validate(self, attrs):
+        if attrs.get('high_availability_requested') is True and not settings.AUTOKOM_HA_ENABLED:
+            raise serializers.ValidationError({
+                'high_availability_requested': 'La haute disponibilité est temporairement suspendue. Le déploiement standard sur le serveur principal reste disponible.'
+            })
         # Port listening is a server-side runtime concern, not a public API setting.
         if attrs.get('build_method') in (DeploymentConfig.BuildMethod.STATIC, DeploymentConfig.BuildMethod.AUTO):
             profile = (attrs.get('settings') or {}).get('frontend_profile')

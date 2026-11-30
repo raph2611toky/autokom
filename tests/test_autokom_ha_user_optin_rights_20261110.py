@@ -10,7 +10,7 @@ def test_no_implicit_pro_ha_and_explicit_back_end_guard():
     assert 'highAvailability: false,' in price
     assert "highAvailability: plan.id === 'pro'" not in price
     service = (ROOT/'platform/backend/apps/projects/configurations/services.py').read_text()
-    assert 'if getattr(cfg, \'high_availability_requested\', False):' in service
+    assert 'if settings.AUTOKOM_HA_ENABLED and getattr(cfg, \'high_availability_requested\', False):' in service
     assert 'if granted.max_instances < 2:' in service
     assert 'HighAvailabilityOption.Status.ACTIVE' in service
     assert 'Désactivez l’option HA pour déployer en standard' in service

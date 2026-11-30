@@ -1,4 +1,5 @@
 """Client billing APIs. MVP launch offer is free and never simulates charging."""
+from django.conf import settings
 from rest_framework.views import APIView
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser
@@ -70,7 +71,7 @@ class AccountSubscriptionAPIView(APIView):
             # The authoritative backend grant is the non-premium, zero-charge
             # launch plan; no AccountSubscription or paid receipt is created.
             value = {'plan': 'pro', 'plan_name': 'Offre gratuite de lancement',
-                     'active': True, 'max_instances': 2, 'ha_available': True,
+                     'active': True, 'max_instances': 2, 'ha_available': bool(settings.AUTOKOM_HA_ENABLED),
                      'period': None, 'expires_at': None, 'receipt': None,
                      'can_subscribe': False, 'payment_available': False,
                      'launch_offer': status_for_account(request.user)}

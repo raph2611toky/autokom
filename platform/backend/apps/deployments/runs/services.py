@@ -31,6 +31,10 @@ def get_final_config(env):
 
 
 def effective_replicas(env, plan, cfg=None):
+    # Temporary single-server mode: legacy configurations requesting HA remain
+    # deployable locally instead of blocking an otherwise valid release.
+    if not getattr(settings, 'AUTOKOM_HA_ENABLED', False):
+        return 1
     if cfg is None or not getattr(cfg, 'high_availability_requested', False):
         return 1
     option = HighAvailabilityOption.objects.filter(environment=env).first()

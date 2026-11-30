@@ -8,6 +8,8 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
+# HA mode is injected by systemd from the root-only ha-mode.env file.
+# Missing environment variable means single-server mode.
 
 
 def env_bool(key, default=False):
@@ -230,6 +232,7 @@ AUTOKOM_JENKINS_API_TOKEN = os.getenv('AUTOKOM_JENKINS_API_TOKEN','').strip()
 AUTOKOM_RUNNER_SHARED_KEY = os.getenv('AUTOKOM_RUNNER_SHARED_KEY','').strip()
 AUTOKOM_IMAGE_REGISTRY = os.getenv('AUTOKOM_IMAGE_REGISTRY','').strip()
 AUTOKOM_HA_CLUSTER_READY = env_bool('AUTOKOM_HA_CLUSTER_READY', False)
+AUTOKOM_HA_ENABLED = env_bool('AUTOKOM_HA_ENABLED', False)
 REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'].update({
     'deploy': '12/hour', 'deploy_logs': '120/min', 'runner_manifest': '240/min',
 })

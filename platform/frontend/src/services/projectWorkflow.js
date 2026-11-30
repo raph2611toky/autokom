@@ -75,7 +75,7 @@ export function toBackendConfiguration(form) {
     dockerfile_path: String(advanced.dockerfile || 'Dockerfile'),
     build_command: String(advanced.buildCommand || ''), start_command: String(advanced.startCommand || ''),
     output_directory: String(advanced.outputDir || ''), auto_deploy: Boolean(form.autoDeploy),
-    high_availability_requested: Boolean(form.highAvailability),
+    high_availability_requested: false,
     auto_deploy_branch: form.autoDeploy ? form.branch : '',
   }
 
@@ -99,7 +99,7 @@ export function toBackendConfiguration(form) {
     settings: { frontend_profile: profile },
     healthcheck_path: String(advanced.healthcheckPath || '/').trim(),
     auto_deploy: Boolean(form.autoDeploy), auto_deploy_branch: form.autoDeploy ? form.branch : '',
-    high_availability_requested: Boolean(form.highAvailability),
+    high_availability_requested: false,
   }
 }
 
@@ -215,12 +215,12 @@ export function remoteProjectToForm(detail) {
   const code = granted?.resource_plan_code || ''
   const paid = Boolean(granted?.status === 'ACTIVE' && (code.endsWith('-test') || code !== 'starter'))
   const grantedPlan = paid ? (Number(granted?.max_instances) >= 2 ? 'pro' : 'essential')
-    : (cfg.high_availability_requested ? 'pro' : 'free')
+    : 'free'
   return {
     backendProjectId: project.id, backendEnvironmentId: env.id,
     organizationId: project.organization, githubInstallationId: project.github_installation_id || '',
     pricingPlan: grantedPlan, resourcePlan: grantedPlan === 'free' ? 'free' : 'adapted', domainMode: 'autokom',
-    highAvailability: Boolean(cfg.high_availability_requested),
+    highAvailability: false,
     projectName: project.name, repositorySlug: project.repository_name,
     repository: project.repository_url, githubRepositoryId: project.repository_external_id,
     branch: cfg.branch || project.default_branch || 'main', workdir: cfg.root_directory || './',

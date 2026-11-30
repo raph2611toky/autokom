@@ -23,7 +23,9 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from autokom_ha_registry import metadata_token
+from autokom_ha_feature import is_enabled as ha_feature_enabled
 
 PROJECT = 'plucky-stacker-480421-c4'
 REGION = 'us-central1'
@@ -606,6 +608,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='AUTOKOM HA app delivery controller (no DNS or TLS cutover)')
     parser.add_argument('--check', action='store_true', help='No state or Compute mutations')
     args = parser.parse_args(argv)
+    if not ha_feature_enabled():
+        print('AUTOKOM HA suspendue : contrôleur cloud inactif, aucune requête GCP exécutée.')
+        return 0
     if os.geteuid() != 0 and not args.check:
         parser.error('Controller requires root')
     LOCK.parent.mkdir(parents=True, exist_ok=True)

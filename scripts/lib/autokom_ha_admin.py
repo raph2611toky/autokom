@@ -17,6 +17,10 @@ sys.path.insert(0, str(ROOT / 'scripts/ha'))
 import autokom_ha_preflight as pf
 import autokom_ha_extra as extra
 import autokom_ha_observability as observe
+from autokom_ha_feature import (is_enabled as ha_feature_enabled,
+                                set_enabled as set_ha_feature_enabled,
+                                suspend_units as suspend_ha_units,
+                                unit_states as ha_unit_states, HAFeatureError)
 
 class HaError(RuntimeError):
     pass
@@ -122,6 +126,11 @@ def _prom_targets():
     return {'health': 'absent', 'error': 'Scrape AUTOKOM HA not installed'}
 
 def cmd_monitor(args):
+    if not ha_feature_enabled():
+        if args.apply:
+            raise HaError('HA temporairement suspendue : réactivez-la seulement après restauration des ressources GCP.')
+        print('AUTOKOM HA suspendue : aucun provisionnement de monitoring HA.')
+        return 0
     from observability_config import load
     cfg = load()
     if args.apply or args.check:
@@ -149,6 +158,9 @@ def cmd_monitor(args):
     return 0
 
 def cmd_doctor(args):
+    if not ha_feature_enabled():
+        print('AUTOKOM HA suspendue : diagnostic GCP non exécuté ; le mode serveur principal est actif.')
+        return 0
     report = _report(metrics=True)
     critical = 0
     print('AUTOKOM HA · diagnostic')
@@ -190,6 +202,14 @@ def cmd_doctor(args):
 
 def cmd_delivery(args):
     """Explicit installation / read-only status of cloud HTTP staging controller."""
+    if not ha_feature_enabled() and not args.status:
+        if args.apply:
+            raise HaError('HA temporairement suspendue : contrôleur cloud non activable.')
+        print('AUTOKOM HA suspendue : prévol cloud ignoré, aucune requête GCP exécutée.')
+        return 0
+    if args.status and not ha_feature_enabled():
+        print('AUTOKOM HA suspendue : rapport de livraison historique conservé, aucun contrôleur actif.')
+        return 0
     if args.status:
         file = Path('/var/lib/autokom/ha/delivery-status.json')
         if file.is_symlink() or not file.is_file():
@@ -268,6 +288,35 @@ def _systemd_enabled(unit):
     except (OSError, subprocess.TimeoutExpired):
         return False
 
+def cmd_suspend(args):
+    if args.check:
+        print('AUTOKOM HA · suspension temporaire')
+        print('  Fonction HA : ' + ('ACTIVE' if ha_feature_enabled() else 'DÉSACTIVÉE'))
+        for row in ha_unit_states():
+            print(f"  {row['unit']}: {row['active']} / {row['enabled']} ({row['load']})")
+        print('  Les fichiers Terraform, Ansible, scripts, manifestes et images ne sont pas supprimés.')
+        return 0
+    if os.geteuid() != 0:
+        raise HaError('Suspension HA : root requis (sudo autokom iac ha suspend --apply).')
+    set_ha_feature_enabled(False)
+    changed = suspend_ha_units()
+    print('AUTOKOM HA : suspendue temporairement.')
+    print('  AUTOKOM_HA_ENABLED=false · services et timers HA arrêtés.')
+    for item in changed:
+        print('  - ' + item)
+    print('  Code, configurations Terraform/Ansible, files locales, manifestes GCS et images conservés.')
+    return 0
+
+
+def cmd_teardown(args):
+    if os.geteuid() != 0 and args.apply:
+        raise HaError('Nettoyage GCP HA : root requis.')
+    if args.apply and not args.domains_on_main:
+        raise HaError('Avant suppression du Load Balancer, confirmez que les domaines applicatifs pointent déjà vers le serveur principal avec --domains-on-main.')
+    from autokom_ha_teardown import run as teardown_run
+    return teardown_run(apply=args.apply, domains_on_main=args.domains_on_main)
+
+
 def cmd_rights(args):
     """Root-only read-only Django entitlement inspection; no entitlement mutation."""
     if os.geteuid() != 0:
@@ -286,6 +335,9 @@ def cmd_rights(args):
 # Extension additive, aucune modification des chemins existants de livraison/CI.
 def cmd_apps(args):
     """Inventaire par worker, état désiré + santé endpoint GCP, sans mutation."""
+    if not ha_feature_enabled():
+        print('AUTOKOM HA suspendue : aucun inventaire de workers GCP ; les applications utilisent le serveur principal.')
+        return 0
     from autokom_ha_apps import get_inventory, output
     # L'inventaire brut pf.inventory() n'a ni IP ni sante par VM.
     # extra.enrich() effectue les lectures GCP manquantes, comme `ha list`.
@@ -342,6 +394,16 @@ def main(argv=None):
     apps.add_argument('--diagnose', action='store_true',
                       help='Analyser les publications locales exclues du delivery GCP (sudo)')
     apps.add_argument('--worker', default=None, help='Limiter la vue à un worker du MIG')
+    suspend = commands.add_parser('suspend', help='Désactiver temporairement la HA sans supprimer ses configurations')
+    suspend_mode = suspend.add_mutually_exclusive_group(required=True)
+    suspend_mode.add_argument('--check', action='store_true', help='Afficher le mode et les services HA')
+    suspend_mode.add_argument('--apply', action='store_true', help='Désactiver le mode HA et arrêter ses timers')
+    teardown = commands.add_parser('teardown', help='Supprimer les ressources GCP HA, sans toucher au serveur principal')
+    teardown_mode = teardown.add_mutually_exclusive_group(required=True)
+    teardown_mode.add_argument('--check', action='store_true', help='Inventaire et plan de suppression, sans mutation')
+    teardown_mode.add_argument('--apply', action='store_true', help='Supprimer les ressources HA après confirmation')
+    teardown.add_argument('--domains-on-main', action='store_true',
+                          help='Confirmer que les domaines applicatifs pointent déjà vers le serveur principal')
     args = p.parse_args(argv)
     if args.action == 'list':
         return cmd_list(args)
@@ -358,10 +420,19 @@ def main(argv=None):
     if args.action == 'delivery':
         return cmd_delivery(args)
     if args.action == 'upgrade':
+        if not ha_feature_enabled():
+            if args.apply:
+                raise HaError('HA temporairement suspendue : mise à niveau des workers refusée.')
+            print('AUTOKOM HA suspendue : aucune mise à niveau de workers.')
+            return 0
         from autokom_ha_infra_upgrade import run as upgrade_run
         return upgrade_run(apply=args.apply)
     if args.action == 'apps':
         return cmd_apps(args)
+    if args.action == 'suspend':
+        return cmd_suspend(args)
+    if args.action == 'teardown':
+        return cmd_teardown(args)
     return 2
 
 if __name__ == '__main__':

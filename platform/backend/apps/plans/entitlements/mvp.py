@@ -6,6 +6,7 @@ check_entitlement. The UI is not an authorization boundary.
 """
 from __future__ import annotations
 import os
+from django.conf import settings
 from datetime import datetime, timezone as datetime_timezone
 from django.db import transaction
 from django.utils import timezone
@@ -97,13 +98,15 @@ def window_for_project(project, *, cfg=None, now=None):
                    environment__project=project, is_draft=False,
                    settings__frontend_profile__in=list(BACKEND_RUNTIMES),
                ).exists())
-    ha = bool(getattr(cfg, 'high_availability_requested', False))
-    if not ha:
-        ha = ServiceStack.objects.filter(project=project, high_availability_requested=True).exists()
-    if not ha:
-        ha = DeploymentConfig.objects.filter(
-            environment__project=project, is_draft=False,
-            high_availability_requested=True).exists()
+    ha = False
+    if settings.AUTOKOM_HA_ENABLED:
+        ha = bool(getattr(cfg, 'high_availability_requested', False))
+        if not ha:
+            ha = ServiceStack.objects.filter(project=project, high_availability_requested=True).exists()
+        if not ha:
+            ha = DeploymentConfig.objects.filter(
+                environment__project=project, is_draft=False,
+                high_availability_requested=True).exists()
     return entitlement_window(_first_live(project), has_backend=backend,
                               high_availability=ha, unlimited=unlimited, now=now)
 
@@ -170,7 +173,7 @@ def authorize(cfg):
     # The old deployment UI may submit the paid-plan UI code 'pro' to enable
     # its HA toggle. NEVER grant those resources: the returned plan is always
     # the bounded launch plan, used for the actual deployment snapshots.
-    if cfg.high_availability_requested:
+    if settings.AUTOKOM_HA_ENABLED and cfg.high_availability_requested:
         opt, _ = HighAvailabilityOption.objects.get_or_create(environment=env)
         if opt.approved_by_id and not opt.sandbox_checkout_id:
             return plan  # separately approved admin entitlement retained
@@ -203,5 +206,6 @@ def status_for_account(user):
                         'grace_ends_at': win['purge_after'].isoformat() if win['purge_after'] else None,
                         'remaining_seconds': win['remaining_seconds']})
     return {'offer': 'Offre gratuite de lancement', 'payment_available': False,
-            'devops': True, 'devsecops': True, 'high_availability': True,
+            'devops': True, 'devsecops': True,
+            'high_availability': bool(settings.AUTOKOM_HA_ENABLED),
             'unlimited': unlimited_user(user), 'projects': records}

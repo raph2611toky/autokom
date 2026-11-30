@@ -19,6 +19,8 @@ import sys
 import tempfile
 import uuid
 
+from autokom_ha_feature import is_enabled as ha_feature_enabled
+
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = ROOT / 'terraform/modules/gcp_regional_ha/files'
 REMOTE_APPLIER = ROOT / 'scripts/lib/autokom_ha_worker_remote_apply.py'
@@ -190,6 +192,8 @@ def synchronize_member(member, digests):
 
 
 def install_timer():
+    if not ha_feature_enabled():
+        raise SyncError('HA temporairement suspendue : installation du timer refusée.')
     if os.geteuid() != 0:
         raise SyncError('Timer installation requires root')
     script = ROOT / 'scripts/lib/autokom_ha_worker_sync.py'
@@ -226,6 +230,12 @@ def main(argv=None):
     group.add_argument('--apply', action='store_true', help='Sync all stable MIG workers one-by-one')
     group.add_argument('--install-timer', action='store_true', help='Install timer and sync immediately')
     opts = ap.parse_args(argv)
+    if not ha_feature_enabled():
+        if opts.check:
+            print('AUTOKOM HA suspendue : aucun accès GCP ni synchronisation des workers.')
+            return 0
+        print('AUTOKOM HA suspendue : synchronisation des workers refusée.', file=sys.stderr)
+        return 0
     try:
         if opts.check:
             digest = checked_files()

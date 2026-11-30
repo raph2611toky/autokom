@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import transaction
 from rest_framework.exceptions import ValidationError, NotFound, PermissionDenied
 from apps.projects.configurations.models import DeploymentConfig
@@ -143,7 +144,7 @@ def check_entitlement(cfg):
     if (chosen.cpu_millicores > granted.cpu_millicores or chosen.memory_mb > granted.memory_mb or
         chosen.storage_mb > granted.storage_mb or chosen.max_instances > granted.max_instances):
         raise PermissionDenied('Les ressources choisies dépassent le plan autorisé.')
-    if getattr(cfg, 'high_availability_requested', False):
+    if settings.AUTOKOM_HA_ENABLED and getattr(cfg, 'high_availability_requested', False):
         from apps.plans.entitlements.models import HighAvailabilityOption
         option = HighAvailabilityOption.objects.filter(environment=cfg.environment).first()
         if granted.max_instances < 2:

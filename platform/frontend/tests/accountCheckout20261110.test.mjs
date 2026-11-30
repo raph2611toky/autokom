@@ -28,10 +28,12 @@ test('le checkout public annonce l’indisponibilité du paiement et ne simule a
   assert.doesNotMatch(source, /amount_charged_ariary|payment_real|localStorage\.setItem/)
 })
 
-test('la HA reste une décision séparée du plan de compte', () => {
+test('la HA est temporairement suspendue indépendamment du plan de compte', () => {
   const source = read('../src/pages/Deploy.jsx')
-  assert.match(source, /highAvailability: activePlan === 'pro' && Boolean\(old.highAvailability\)/)
-  assert.match(source, /accountSubscription\?\.ha_available/)
+  assert.match(source, /highAvailability: false/)
+  assert.match(source, /serveur principal uniquement/)
+  assert.match(source, /haute disponibilité est temporairement suspendue/i)
+  assert.doesNotMatch(source, /checked=\{Boolean\(form\.highAvailability\)\}/)
 })
 
 test('les quatre durées de la MVP sont visibles dans Tarifs', () => {

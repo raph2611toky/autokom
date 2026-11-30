@@ -6,6 +6,7 @@ Dockerfiles, shell commands, public ports or cross-project environments.
 import re
 import secrets
 import time
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
@@ -145,6 +146,10 @@ class StackConfigureSerializer(serializers.Serializer):
     high_availability_requested = serializers.BooleanField(default=False)
 
     def validate(self, attrs):
+        if attrs.get('high_availability_requested') is True and not settings.AUTOKOM_HA_ENABLED:
+            raise serializers.ValidationError({
+                'high_availability_requested': 'La haute disponibilité est temporairement suspendue. Le frontend et le backend seront hébergés sur le serveur principal.'
+            })
         for kind in ('frontend', 'backend'):
             fields = attrs[kind]
             validate_serializer = StackComponentSerializer(data=fields, context={'kind': kind})
@@ -265,7 +270,7 @@ def stack_summary(stack):
     return {
         'id': str(stack.id), 'project_id': str(stack.project_id),
         'auto_deploy': stack.auto_deploy,
-        'high_availability_requested': stack.high_availability_requested,
+        'high_availability_requested': bool(settings.AUTOKOM_HA_ENABLED and stack.high_availability_requested),
         'frontend': {'environment_id': str(stack.frontend_environment_id),
                      'branch': fcfg.branch if fcfg else '', 'root_directory': fcfg.root_directory if fcfg else '',
                      'profile': (fcfg.settings or {}).get('frontend_profile') if fcfg else '',

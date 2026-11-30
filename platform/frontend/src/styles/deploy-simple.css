@@ -189,3 +189,6 @@
 .ak-stack-upgrade p {color:var(--ak-muted);font-size:12px;line-height:1.65;margin:0;}
 .ak-stack-upgrade .button-outline {margin-left:auto;white-space:nowrap;}
 @media(max-width:650px) {.ak-stack-upgrade .button-outline {width:100%;justify-content:center;}}
+
+.ak-deploy-single-node-note { display:flex; align-items:flex-start; gap:9px; margin:15px 0 0; padding:12px 14px; border:1px solid var(--ak-border); background:var(--ak-surface-2); color:var(--ak-muted); font-size:12px; line-height:1.55; }
+.ak-deploy-single-node-note svg { flex:0 0 auto; color:var(--ak-accent); margin-top:1px; }
