@@ -26,12 +26,12 @@ AUTOSCALER = 'autokom-ha-autoscaler'
 PRIMARY = 'instance-20261028-090021'
 PRIMARY_ZONE = 'us-central1-a'
 SERVICE_ACCOUNT = f'autokom-ha-vm@{PROJECT}.iam.gserviceaccount.com'
-WORKER_RE = re.compile(r'autokom-ha-web-[a-z0-9-]{3,25}\\Z')
-TEMPLATE_RE = re.compile(r'autokom-ha-tpl-[a-z0-9-]{4,40}\\Z')
-APP_BACKEND_RE = re.compile(r'ak-b-[a-f0-9]{12}-[a-f0-9]{12}\\Z')
-APP_HEALTH_RE = re.compile(r'ak-h-[a-f0-9]{12}-[a-f0-9]{12}\\Z')
-APP_NEG_RE = re.compile(r'ak-n-[a-f0-9]{12}-[a-f0-9]{12}\\Z')
-DOMAIN_RE = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}\\Z')
+WORKER_RE = re.compile(r'autokom-ha-web-[a-z0-9-]{3,25}\Z')
+TEMPLATE_RE = re.compile(r'autokom-ha-tpl-[a-z0-9-]{4,40}\Z')
+APP_BACKEND_RE = re.compile(r'ak-b-[a-f0-9]{12}-[a-f0-9]{12}\Z')
+APP_HEALTH_RE = re.compile(r'ak-h-[a-f0-9]{12}-[a-f0-9]{12}\Z')
+APP_NEG_RE = re.compile(r'ak-n-[a-f0-9]{12}-[a-f0-9]{12}\Z')
+DOMAIN_RE = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z')
 
 
 class TeardownError(RuntimeError):
@@ -287,7 +287,7 @@ def run(*, apply=False, domains_on_main=False):
     for item in suspend_ha_units():
         print('  ' + item)
 
-    # Stop autoscaling first, then remove the regional group and its VMs.
+    # Stop autoscaling first; remove the LB backend reference before the MIG.
     if doc['autoscaler']:
         _delete(['compute', 'instance-groups', 'managed', 'stop-autoscaling', MIG,
                  f'--region={REGION}', '--quiet'], 'Autoscaler attaché au MIG')
@@ -295,6 +295,13 @@ def run(*, apply=False, domains_on_main=False):
                               f'--region={REGION}', '--format=json'], json_output=True)
         if refreshed.get('autoscaler') or (refreshed.get('status') or {}).get('autoscaler'):
             raise TeardownError('Autoscaler encore attaché au MIG ; suppression interrompue.')
+    # Remove the LB front door before its URL map and backend dependencies.
+    _delete_if_exists(doc['forwarding'], ['compute', 'forwarding-rules', 'delete'], ['--global', '--quiet'])
+    _delete_if_exists(doc['http_proxies'], ['compute', 'target-http-proxies', 'delete'], ['--global', '--quiet'])
+    _delete_if_exists(doc['https_proxies'], ['compute', 'target-https-proxies', 'delete'], ['--global', '--quiet'])
+    _delete_if_exists(doc['ssl_certificates'], ['compute', 'ssl-certificates', 'delete'], ['--global', '--quiet'])
+    _delete_if_exists(doc['url_maps'], ['compute', 'url-maps', 'delete'], ['--global', '--quiet'])
+    _delete_if_exists(doc['backends'], ['compute', 'backend-services', 'delete'], ['--global', '--quiet'])
     if doc['mig']:
         _delete(['compute', 'instance-groups', 'managed', 'delete', MIG,
                  f'--region={REGION}', '--quiet'], MIG)
@@ -303,14 +310,9 @@ def run(*, apply=False, domains_on_main=False):
         _delete(['compute', 'instances', 'delete', item['name'],
                  f"--zone={item['zone']}", '--quiet'], item['name'])
 
-    # Remove the LB front door before its URL map and backend dependencies.
-    _delete_if_exists(doc['forwarding'], ['compute', 'forwarding-rules', 'delete'], ['--global', '--quiet'])
-    _delete_if_exists(doc['http_proxies'], ['compute', 'target-http-proxies', 'delete'], ['--global', '--quiet'])
-    _delete_if_exists(doc['https_proxies'], ['compute', 'target-https-proxies', 'delete'], ['--global', '--quiet'])
-    _delete_if_exists(doc['ssl_certificates'], ['compute', 'ssl-certificates', 'delete'], ['--global', '--quiet'])
-    _delete_if_exists(doc['url_maps'], ['compute', 'url-maps', 'delete'], ['--global', '--quiet'])
-    _delete_if_exists(doc['backends'], ['compute', 'backend-services', 'delete'], ['--global', '--quiet'])
+    # The MIG autohealing policy also references the default health check.
     _delete_if_exists(doc['health_checks'], ['compute', 'health-checks', 'delete'], ['--global', '--quiet'])
+
     for neg in doc['negs']:
         zone = _zone(neg)
         if zone.startswith(REGION + '-'):

@@ -719,6 +719,7 @@ Une phase Jenkins interrompue reste à terminer, même si le paquet est install�
     subcommand('iac', help='Infrastructure as Code : autokom iac ha [list|apps|app|logs|monitor|doctor|delivery|rights|suspend|teardown]')
     subcommand('dns', help='BIND9, Cloudflare et DNS')
     subcommand('runtime', help='Runtime Docker/Jenkins/socket et environnement')
+    subcommand('apps', help='Inventaire des applications clientes sur le serveur local : list [-o wide|json] [--verify]')
     subcommand('app', help='Service Django AUTOKOM : setup, deploy, backend env, status, logs')
     subcommand('domains', help='Découverte et migration progressive des domaines vers ikom.mg')
     deep = subcommand('devsecops', help='Préparer et vérifier DeepSAST')
@@ -815,6 +816,12 @@ def main(argv=None):
         from autokom_recover import main as recover_main, RecoverError
         try:return recover_main(arguments[1:])
         except RecoverError as exc:raise CLIError(str(exc)) from exc
+    if arguments and arguments[0] == 'apps':
+        from autokom_apps_inventory import main as apps_main, InventoryError
+        try:
+            return apps_main(arguments[1:])
+        except (InventoryError, OSError, ValueError) as exc:
+            raise CLIError(str(exc)) from exc
     if arguments and arguments[0] == 'app':
         from autokom_app_manager import main as app_main, AppError
         try:
