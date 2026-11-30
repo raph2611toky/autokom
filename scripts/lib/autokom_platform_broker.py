@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from autokom_nginx_bind_policy import https_listens, tls_detected, addresses as https_bind_addresses, BindPolicyError
 
+import hashlib
 import fcntl
 import http.client
 import secrets
@@ -27,6 +28,7 @@ import stat
 import struct
 import subprocess
 import tempfile
+import sys
 import time
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -35,6 +37,8 @@ import base64
 import urllib.request
 import threading
 import autokom_internal_ingress as ingress
+import autokom_preview_access as preview
+import autokom_wireguard as wireguard
 from autokom_customer_diagnostics import capture as capture_customer_diagnostics, read as read_customer_diagnostics
 from autokom_ha_feature import is_enabled as ha_feature_enabled
 
@@ -51,6 +55,18 @@ UUID = re.compile(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12
 HOSTNAME = re.compile(r'^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$')
 KEY = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,127}$')
 MAX_REQUEST = 512 * 1024
+PREPROD = os.getenv('AUTOKOM_BROKER_PROFILE') == 'preprod'
+SERVICE_USER = 'autokom-preprod' if PREPROD else 'autokom'
+# Only the staging unit opts in. Keep production's defaults intact.
+if PREPROD:
+    SOCKET = Path('/run/autokom-preprod/platform-control.sock')
+    STATE = Path('/var/lib/autokom-preprod/client-runtime')
+    IMAGES = Path('/var/lib/autokom-preprod/build-artifacts')
+    RUNTIME_CONFIG = Path('/etc/autokom-preprod/runtime.env')
+    CLOUDFLARE_CONFIG = Path('/etc/autokom-preprod/cloudflare-dns.env')
+NGINX_LOCK = Path('/var/lib/autokom/client-runtime/.deploy.lock')
+DNS_COMMENT = 'AUTOKOM preprod managed A record' if PREPROD else 'AUTOKOM managed A record'
+
 
 class BrokerError(Exception):
     pass
@@ -100,7 +116,7 @@ def jenkins_config():
     if not parts.hostname or parts.username or parts.password or parts.query or parts.fragment or parts.path not in ('','/'):
         raise BrokerError('Jenkins non configuré.')
     job = configuration.get('AUTOKOM_JENKINS_JOB','autokom-client-deploy')
-    if not re.fullmatch(r'[\w.-]{1,100}',job):
+    if (PREPROD and job != 'autokom-preprod-client-deploy') or not re.fullmatch(r'[\w.-]{1,100}',job):
         raise BrokerError('Job Jenkins invalide.')
     user, token = configuration.get('AUTOKOM_JENKINS_USER',''), configuration.get('AUTOKOM_JENKINS_API_TOKEN','')
     if not user or not token:
@@ -182,6 +198,10 @@ def jenkins_action(action, params):
         status,_,body=jenkins_http('GET',path)
         if status!=200:raise BrokerError('État Jenkins indisponible.')
         data=json.loads(body)
+        if PREPROD and kind=='Q':
+            task = data.get('task') or {}
+            if task.get('name') != 'autokom-preprod-client-deploy':
+                raise BrokerError('Élément Jenkins hors préproduction.')
         if kind=='Q':
             if data.get('cancelled'):return {'status':'CANCELLED','external_id':external}
             executable=data.get('executable') or {}
@@ -201,6 +221,8 @@ def jenkins_action(action, params):
         offset=start+len(chunk) if len(body)>len(chunk) else max(start,int(headers.get('X-Text-Size',start)))
         return {'text':chunk.decode('utf-8','replace'),'offset':offset}
     if action == 'jenkins.cancel':
+        if PREPROD and kind == 'Q':
+            jenkins_action('jenkins.state', params)
         status,_,_=jenkins_http('POST',f'/queue/cancelItem?id={num}' if kind=='Q' else f'{job}/{num}/stop',{})
         if status not in (200,201,202,302):raise BrokerError('Annulation Jenkins refusée.')
         return {'cancel_requested':True}
@@ -272,10 +294,89 @@ def _save_state(environment,doc):
         tmp=fd.name
     os.replace(tmp,path)
 
+def _dynamic_preview(params):
+    """Run a health/header probe in a disposable, networkless candidate."""
+    rid = valid_id(params.get('run_id'))
+    port, path = params.get('internal_port'), params.get('healthcheck')
+    memory, cpu = params.get('memory_mb'), params.get('cpu_millicores')
+    if (type(port) is not int or not 1 <= port <= 65535 or
+            not isinstance(path, str) or not re.fullmatch(r'/[A-Za-z0-9/_~.\-]{0,127}', path)
+            or path.startswith('//') or type(memory) is not int or not 128 <= memory <= 32768
+            or type(cpu) is not int or not 100 <= cpu <= 8000):
+        raise BrokerError('AUTOKOM_DYNAMIC_PREVIEW_INVALID')
+    # An app bound only to its assigned container IP will require the normal
+    # candidate check. No client host, headers, variables or credentials enter here.
+    if port < 1024:
+        return {'http':0, 'warnings':[]}
+    probe_tag = 'docker.io/library/python:3.12-alpine'
+    try:
+        probe_image = run(['docker','image','inspect',probe_tag,'--format','{{.Id}}'],timeout=8).strip()
+    except BrokerError:
+        run(['docker','pull',probe_tag],timeout=65)
+        probe_image = run(['docker','image','inspect',probe_tag,'--format','{{.Id}}'],timeout=8).strip()
+    if not re.fullmatch(r'sha256:[a-f0-9]{64}', probe_image):
+        raise BrokerError('AUTOKOM_DYNAMIC_PROBE_IMAGE_INVALID: Image de contrôle indisponible.')
+    artifact = IMAGES/(rid+'.tar')
+    tag = ('autokom-preprod-local:' if PREPROD else 'autokom-local:') + rid
+    fd = os.open(artifact, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not 1024 <= info.st_size <= 8*1024**3:
+            raise BrokerError('AUTOKOM_DYNAMIC_PREVIEW_ARTIFACT_INVALID')
+        if shutil.disk_usage(IMAGES).free < max(256*1024**2, info.st_size*2):
+            raise BrokerError('AUTOKOM_DISK_LOW')
+        run(['docker','load','--input',f'/proc/self/fd/{fd}'],timeout=80,pass_fds=(fd,))
+    finally:
+        os.close(fd)
+    image = run(['docker','image','inspect',tag,'--format','{{.Id}}']).strip()
+    if not re.fullmatch(r'sha256:[a-f0-9]{64}', image):
+        raise BrokerError('AUTOKOM_DYNAMIC_PREVIEW_ARTIFACT_INVALID')
+    name = 'autokom-dast-' + secrets.token_hex(12)
+    helper = name + '-probe'
+    options = ['--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
+               '--label','com.autokom.dast=temporary',
+               '--no-healthcheck','--log-driver','none','--user','10001:10001']
+    try:
+        run(['docker','run','-d','--name',name,'--network','none',*options,
+             '--cpus',str(cpu/1000),'--memory',f'{memory}m','--memory-swap',f'{memory}m',
+             '--pids-limit','128','--tmpfs','/tmp:rw,noexec,nosuid,size=128m',image],timeout=18)
+        probe = Path(__file__).resolve().with_name('autokom_dynamic_checks.py').read_text(encoding='utf-8')
+        # Keep the probe inside a short deadline. No proxy, redirects, exposed
+        # port, host namespace, shared filesystem or external destination.
+        program = probe + "\nimport json, sys, time\nfor _ in range(6):\n" + (
+            " result = inspect_candidate(int(sys.argv[1]), sys.argv[2])\n"
+            " if result['http']: break\n time.sleep(1)\nprint(json.dumps(result))\n")
+        # Docker cannot join a stopped candidate. A normal runtime with its
+        # configured environment is still checked after the Jenkins build.
+        try:
+            return json.loads(run(['docker','run','--rm','-i','--name',helper,
+                '--network','container:'+name,*options,'--pids-limit','32','--memory','64m',
+                '--entrypoint','python3',probe_image,'-I','-',str(port),path],
+                input=program,timeout=40))
+        except BrokerError:
+            running = run(['docker','inspect','--format','{{.State.Running}}',name],timeout=5).strip()
+            if running == 'false':
+                return {'http':0,'warnings':[]}
+            raise
+    finally:
+        for temporary in (helper, name):
+            if subprocess.run(['docker','container','inspect',temporary],capture_output=True,timeout=5).returncode == 0:
+                run(['docker','rm','-f',temporary],timeout=10)
+
+
 def _docker_deploy(params):
     """Serialize all Docker reservations to prevent local TCP port collisions."""
+    if params.get('wireguard_only') is True:
+        environment_id = valid_id(params.get('environment_id'))
+        if not preview.policy(STATE, environment_id):
+            raise preview.error('STATE_INVALID', 'La politique WireGuard n’est pas installée.')
+        try:
+            wireguard.provision(run, wait=True)
+        except wireguard.WireGuardError as exc:
+            raise _preview_provision_exception(exc) from exc
     STATE.mkdir(parents=True,exist_ok=True,mode=0o700)
-    fd=os.open(STATE/'.deploy.lock',os.O_WRONLY|os.O_CREAT,0o600)
+    fd=os.open(NGINX_LOCK if PREPROD else STATE/'.deploy.lock',
+               os.O_WRONLY|os.O_CREAT|getattr(os,'O_NOFOLLOW',0),0o600)
     try:
         fcntl.flock(fd,fcntl.LOCK_EX)
         return _docker_deploy_inner(params)
@@ -299,43 +400,71 @@ def _docker_deploy_inner(params):
         raise BrokerError('Healthcheck invalide.')
     ingress.preflight(run, PROXY, ENABLED)
     current=_load_state(environment)
+    if not preview.policy(STATE, environment) and params.get('wireguard_only') is True:
+        raise BrokerError('AUTOKOM_PREVIEW_STATE_INVALID: La publication privée n’est pas configurée.')
     if current and current.get('run_id')==rid:
         if current.get('ingress_mode') == ingress.MODE and not ingress.probe_relay(current['name'],current['port']):
             raise BrokerError('AUTOKOM_INGRESS_NOT_READY: Relais local interrompu.')
         return {'port':current['port'],'container':current['name'],'idempotent':True}
-    name='autokom-'+rid.replace('-','')[:20]
+    restore = params.get('restore')
+    if restore is not None:
+        if not isinstance(restore, dict):
+            raise BrokerError('AUTOKOM_RESTORE_SCOPE_INVALID')
+        if (not current or current.get('stack_project_id') != params.get('stack_project_id') or
+                current.get('stack_role') != params.get('stack_role') or current.get('run_id') != valid_id(restore.get('expected_current')) or
+                (STATE/environment/'previous.json').exists()):
+            raise BrokerError('AUTOKOM_RESTORE_ACTIVE_CHANGED: Version active modifiée ou transaction non finalisée.')
+    def scoped_id(value):
+        return hashlib.sha256(('autokom-preprod:' + value).encode()).hexdigest()[:20] if PREPROD else value.replace('-', '')[:20]
+    name='autokom-'+scoped_id(rid)
     already=subprocess.run(['docker','container','inspect',name],capture_output=True,timeout=12)
     if already.returncode==0:
         raise BrokerError('Conteneur de ce run déjà présent hors transaction : réconciliation manuelle requise.')
-    artifact=IMAGES/(rid+'.tar')
-    if artifact.is_symlink() or not artifact.is_file() or artifact.stat().st_size>8*1024**3 or artifact.stat().st_size<1024:
-        raise BrokerError('Archive locale Jenkins introuvable ou non autorisée.')
-    # Also refuse builds without enough free space for image import.
-    if shutil.disk_usage(IMAGES).free < max(256*1024**2, artifact.stat().st_size*2):
-        raise BrokerError('AUTOKOM_DISK_LOW: Stockage insuffisant pour importer l’image.')
-    # Fixed trusted tag: only BuildKit-produced images in AUTOKOM's bounded directory.
-    tag='autokom-local:'+rid
-    # Open no-follow and keep the same inode throughout Docker import (prevent TOCTOU).
-    fd = os.open(artifact, os.O_RDONLY | getattr(os,'O_NOFOLLOW',0))
-    try:
-        st=os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size>8*1024**3 or st.st_size<1024:
-            raise BrokerError('Archive Docker invalide.')
-        run(['docker','load','--input',f'/proc/self/fd/{fd}'],timeout=240,pass_fds=(fd,))
-    finally:
-        os.close(fd)
-    run(['docker','image','inspect',tag,'--format','{{.Id}}'])
+    prefix = 'autokom-preprod-local:' if PREPROD else 'autokom-local:'
+    tag = prefix+rid
+    original_rid = valid_id(restore.get('source_run')) if restore is not None else rid
+    source_tag = prefix+original_rid
+    artifact = IMAGES/(original_rid+'.tar')
+    digest = restore.get('image_digest') if restore else None
+    if digest and not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
+        raise BrokerError('AUTOKOM_RESTORE_IMAGE_INVALID')
+    # Prefer the immutable image ID recorded at publication. For legacy releases
+    # without an ID, only the original AUTOKOM artifact is accepted.
+    image = ''
+    if digest:
+        try:
+            image = run(['docker','image','inspect',digest,'--format','{{.Id}}'], timeout=12).strip()
+        except BrokerError:
+            pass
+    if not image:
+        if artifact.is_symlink() or not artifact.is_file() or not 1024 <= artifact.stat().st_size <= 8*1024**3:
+            raise BrokerError('AUTOKOM_RESTORE_IMAGE_MISSING' if restore else 'Archive locale Jenkins introuvable ou non autorisée.')
+        if shutil.disk_usage(IMAGES).free < max(256*1024**2, artifact.stat().st_size*2):
+            raise BrokerError('AUTOKOM_DISK_LOW: Stockage insuffisant pour importer l’image.')
+        fd = os.open(artifact, os.O_RDONLY | getattr(os,'O_NOFOLLOW',0))
+        try:
+            st=os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or not 1024 <= st.st_size <= 8*1024**3:
+                raise BrokerError('Archive Docker invalide.')
+            run(['docker','load','--input',f'/proc/self/fd/{fd}'],timeout=240,pass_fds=(fd,))
+        finally:
+            os.close(fd)
+        image = run(['docker','image','inspect',source_tag,'--format','{{.Id}}']).strip()
+    if not re.fullmatch(r'sha256:[a-f0-9]{64}', image) or (digest and image != digest):
+        raise BrokerError('AUTOKOM_RESTORE_IMAGE_INVALID')
+    if restore:
+        run(['docker','tag',image,tag],timeout=20)
     stack_project = params.get('stack_project_id')
     stack_role = params.get('stack_role')
     if stack_project is not None:
         stack_project = valid_id(stack_project)
         if stack_role not in ('frontend', 'backend'):
             raise BrokerError('AUTOKOM_STACK_ROLE_INVALID')
-        network = 'autokom-stack-' + stack_project.replace('-', '')[:20]
+        network = 'autokom-stack-' + scoped_id(stack_project)
     else:
         if stack_role is not None or params.get('stack_backend_environment_id') is not None:
             raise BrokerError('AUTOKOM_STACK_PROJECT_MISSING')
-        network = 'autokom-' + environment.replace('-', '')[:20]
+        network = 'autokom-' + scoped_id(environment)
     gateway_port = None
     backend_alias = None
     backend_hostname = None
@@ -378,7 +507,7 @@ def _docker_deploy_inner(params):
           '--read-only','--tmpfs',f'/tmp:rw,noexec,nosuid,size={min(storage,256)}m',
           '--log-driver','json-file','--log-opt','max-size=10m','--log-opt','max-file=3',
           '--user','10001:10001',
-           '--env-file',str(envfile),'--restart','unless-stopped',tag]
+           '--env-file',str(envfile),'--restart','unless-stopped',image]
     relay = None
     failure_reason = None
     try:
@@ -413,10 +542,18 @@ def _docker_deploy_inner(params):
         cloud_delivery = ha_feature_enabled() and params.get('cloud_delivery_requested') is True
         doc={'environment_id':environment,'run_id':rid,'internal_port':port,'port':external_port,
              'name':name,'network':network,'healthcheck':health,**relay,
+<<<<<<< HEAD
              # The central feature gate wins over any stale Django run/configuration.
              # In single-server mode no image is queued for Artifact Registry/MIG.
              'cloud_delivery_requested':cloud_delivery,
              'high_availability_requested':cloud_delivery and params.get('ha_requested') is True,
+=======
+             'image_digest':image, 'restored_image':bool(restore),
+             # Only non-sensitive metadata is mirrored to the private GCP controller.
+             # Existing local sites remain functional without the cloud controller.
+             'cloud_delivery_requested':params.get('cloud_delivery_requested') is True,
+             'high_availability_requested':params.get('ha_requested') is True,
+>>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
              'variables_present':bool(variables),
              'memory_mb':mem,'cpu_millicores':cpu}
         if stack_project:
@@ -479,7 +616,7 @@ def _rollback(params):
                 raise BrokerError('AUTOKOM_ROLLBACK_VHOST_INVALID: Vhost modifié hors AUTOKOM.')
             with tempfile.NamedTemporaryFile('w', dir=PROXY, delete=False,
                                              prefix='.autokom-rollback-', encoding='utf-8') as fd:
-                fd.write(_nginx_config(host, previous['port'], tls=True, gateway_port=previous.get('gateway_port'),gateway_hostname=previous.get('gateway_hostname')))
+                fd.write(_customer_nginx_config(host, previous, preview.policy(STATE, env)))
                 tmp = Path(fd.name)
             try:
                 os.chmod(tmp, 0o644)
@@ -515,6 +652,8 @@ def _rollback(params):
         if previous is None and HOSTNAME.fullmatch(host):
             (PROXY / ('autokom-customer-' + host + '.conf')).unlink(missing_ok=True)
             owner.unlink(missing_ok=True)
+            if preview.policy(STATE, env):
+                preview.remove_dns(host)
     old_path.unlink(missing_ok=True)
     return {'rolled_back': True, 'previous_available': previous is not None}
 
@@ -535,6 +674,8 @@ def _commit(params):
             if previous.get('ingress_mode') == ingress.MODE:
                 ingress.remove(old_name, execute=run, available=PROXY, enabled=ENABLED)
         previous_path.unlink(missing_ok=True)
+    if PREPROD or preview.policy(STATE, env):
+        return {'committed': True, 'image_digest': state.get('image_digest', '')}
     # Publish the already-committed image asynchronously. This is a private
     # artifact mirroring queue, never an HA activation or a client DNS cutover.
     # A registry outage must not roll back a validated local release.
@@ -591,7 +732,8 @@ def _commit_pair(params):
             # Never perform an automatic rollback after one commit: the old
             # container may have been deleted. Leave an explicit reconciliation.
             raise BrokerError('AUTOKOM_STACK_COMMIT_RECONCILE_REQUIRED') from exc
-    return {'committed': True, 'services': len(results)}
+    return {'committed': True, 'services': len(results),
+            'image_digests': {rid: result.get('image_digest', '') for (_,rid),result in zip(checked,results)}}
 
 
 def _dig(record,hostname):
@@ -604,6 +746,19 @@ def _dig(record,hostname):
                    timeout=6,max_output=3000)
         answers.append({line.strip().strip('"').rstrip('.') for line in output.splitlines() if line.strip()})
     return sorted(answers[0] & answers[1])
+
+
+def _ha_ingress(host, origin, environment=None, record_id=None):
+    if PREPROD:
+        return None
+    from autokom_ha_dns import accepted_ip
+    return accepted_ip(host, origin, environment, record_id)
+
+
+def _managed_a_target(host, content, origin, environment=None, record_id=None):
+    return isinstance(content, str) and (
+        content == origin or content == _ha_ingress(host, origin, environment, record_id)
+    )
 
 
 def _check_dns(host,token,managed):
@@ -620,9 +775,11 @@ def _check_dns(host,token,managed):
             raise BrokerError('Preuve de domaine manquante.')
         if 'autokom-verification='+token not in _dig('TXT','_autokom-challenge.'+host):
             raise BrokerError('AUTOKOM_DNS_TXT_PROOF_MISSING: Enregistrement TXT de propriété manquant.')
-    if ingress not in _dig('A',host):
+    answers = _dig('A',host)
+    ha_ip = _ha_ingress(host, ingress) if managed and ingress not in answers else None
+    if ingress not in answers and (not ha_ip or ha_ip not in answers):
         raise BrokerError('AUTOKOM_DNS_A_MISMATCH: A record DNS ne pointe pas vers l’ingress AUTOKOM.')
-    return {'verified':True,'ipv4':ingress}
+    return {'verified':True,'ipv4':ha_ip or ingress}
 
 def _runtime_dns_env():
     """Read authoritative root-owned runtime DNS settings for *every* request.
@@ -744,6 +901,13 @@ def _cloudflare_settings():
     return {'zone':zone,'token':token,'zone_name':zone_name,'suffix':suffix,'address':address}
 
 
+def _managed_client_host(host, suffix):
+    if not host.endswith('.' + suffix):
+        return False
+    labels = host[:-(len(suffix) + 1)].split('.')
+    return len(labels) == 1 or (len(labels) == 2 and labels[0] in ('pre', 'backend'))
+
+
 def _managed_hostname_available(host):
     """Read-only check of the authoritative DNS zone and local vhost ownership.
 
@@ -753,9 +917,9 @@ def _managed_hostname_available(host):
     host = valid_hostname(host)
     config = _cloudflare_settings()
     suffix = config['suffix']
-    if not host.endswith('.' + suffix) or host.count('.') != suffix.count('.') + 1:
+    if not _managed_client_host(host, suffix):
         raise BrokerError('AUTOKOM_DOMAIN_SUFFIX_MISMATCH')
-    if host in ('backend.' + suffix,):
+    if host in ('backend.' + suffix, 'pre.' + suffix):
         return {'available': False, 'reason': 'reserved'}
     owner = STATE / ('domain-owner-' + host + '.txt')
     if owner.exists() or owner.is_symlink():
@@ -795,7 +959,7 @@ def _managed_hostname_reusable(host, environment_id):
     env = valid_id(environment_id)
     cfg = _cloudflare_settings()
     suffix = cfg['suffix']
-    if not host.endswith('.' + suffix) or host.count('.') != suffix.count('.') + 1:
+    if not _managed_client_host(host, suffix):
         raise BrokerError('AUTOKOM_DOMAIN_SUFFIX_MISMATCH')
     owner = STATE / ('domain-owner-' + host + '.txt')
     conf = PROXY / ('autokom-customer-' + host + '.conf')
@@ -831,10 +995,10 @@ def _managed_hostname_reusable(host, environment_id):
     if len(records) != 1:
         return {'available': False, 'reason': 'dns_conflict'}
     record = records[0]
-    if (record.get('type') != 'A' or record.get('content') != cfg['address'] or
+    if (record.get('type') != 'A' or not _managed_a_target(host, record.get('content'), cfg['address'], env, record.get('id')) or
             record.get('proxied') is not False):
         return {'available': False, 'reason': 'dns_target_mismatch'}
-    if record.get('comment') != 'AUTOKOM managed A record' and not owner.is_file():
+    if record.get('comment') != DNS_COMMENT and not owner.is_file():
         return {'available': False, 'reason': 'dns_unowned'}
     return {'available': True, 'reason': 'owned_by_project'}
 
@@ -842,7 +1006,9 @@ def _managed_hostname_reusable(host, environment_id):
 def _cloudflare_record(host):
     settings = _cloudflare_settings()
     suffix,zone,token = settings['suffix'],settings['zone'],settings['token']
-    if not host.endswith('.'+suffix):
+    if host == 'pre.' + suffix:
+        raise BrokerError('AUTOKOM_CONTROL_HOST_RESERVED: Domaine réservé au plan de contrôle.')
+    if not host.endswith('.'+suffix) or (PREPROD and not _managed_client_host(host, suffix)):
         raise BrokerError('AUTOKOM_DOMAIN_SUFFIX_MISMATCH: Domaine extérieur à la zone gérée.')
     ingress = settings['address']
     base='https://api.cloudflare.com/client/v4/zones/'+zone+'/dns_records'
@@ -867,21 +1033,25 @@ def _cloudflare_record(host):
         return document
     # Check both A and CNAME. Cloudflare rejects CNAME/A coexistence; do not
     # overwrite records created outside AUTOKOM or hide an existing conflict.
-    for record_type in ('CNAME','A'):
+    for record_type in ('CNAME', 'AAAA', 'A') if PREPROD else ('CNAME', 'A'):
         req=Request(base+'?'+urlencode({'type':record_type,'name':host,'per_page':100}),headers=headers)
         data=cloudflare(req)
         results=[item for item in (data.get('result') or []) if isinstance(item,dict) and item.get('name','').rstrip('.').lower()==host]
         if results:
-            if record_type=='CNAME' or len(results)!=1 or results[0].get('content')!=ingress or results[0].get('proxied') is not False:
+            if (record_type != 'A' or len(results)!=1 or not _managed_a_target(
+                    host, results[0].get('content'), ingress, record_id=results[0].get('id'))
+                    or results[0].get('proxied') is not False
+                    or (PREPROD and results[0].get('comment') != DNS_COMMENT)
+                    or (not PREPROD and results[0].get('comment') == 'AUTOKOM preprod managed A record')):
                 raise BrokerError('AUTOKOM_DOMAIN_DNS_CONFLICT: Enregistrement DNS existant différent.')
             return {'created':False}
     payload=json.dumps({'type':'A','name':host,'content':ingress,'ttl':120,'proxied':False,
-                        'comment':'AUTOKOM managed A record'}).encode()
+                        'comment':DNS_COMMENT}).encode()
     req=Request(base,data=payload,headers=headers,method='POST')
     cloudflare(req)
     return {'created':True}
 
-def _cloudflare_remove_owned_record(host, *, legacy_owned_vhost=False, dry_run=False):
+def _cloudflare_remove_owned_record(host, *, legacy_owned_vhost=False, ha_owner=None, dry_run=False):
     """Delete only an AUTOKOM-owned managed A record, never arbitrary DNS.
 
     Legacy records without the ownership comment are removable only if AUTOKOM
@@ -913,11 +1083,17 @@ def _cloudflare_remove_owned_record(host, *, legacy_owned_vhost=False, dry_run=F
         raise BrokerError('AUTOKOM_DOMAIN_DNS_CONFLICT: Plusieurs enregistrements DNS pour ce nom.')
     record = records[0]
     identifier = record.get('id', '')
-    if (record.get('type') != 'A' or record.get('content') != config['address']
+    current_side = record.get('content') == config['address']
+    recorded_ha = bool(ha_owner and ha_owner['origin'] == config['address']
+                       and ha_owner['id'] == identifier and ha_owner['ip'] == record.get('content'))
+    if (record.get('type') != 'A' or (not current_side and not recorded_ha and
+            not (legacy_owned_vhost and _managed_a_target(host, record.get('content'), config['address'], record_id=identifier)))
             or record.get('proxied') is not False
             or not isinstance(identifier, str) or not re.fullmatch(r'[a-f0-9]{32}', identifier)):
         raise BrokerError('AUTOKOM_DOMAIN_DNS_CONFLICT: Enregistrement DNS non conforme.')
-    if record.get('comment') != 'AUTOKOM managed A record' and not legacy_owned_vhost:
+    comment = record.get('comment')
+    if (comment in ('AUTOKOM managed A record', 'AUTOKOM preprod managed A record') and comment != DNS_COMMENT
+            or comment != DNS_COMMENT and not legacy_owned_vhost and not recorded_ha):
         raise BrokerError('AUTOKOM_DOMAIN_DNS_UNOWNED: Suppression DNS manuelle requise pour cet ancien enregistrement.')
     if dry_run:
         return {'deletable': True}
@@ -952,6 +1128,10 @@ def _remove_owned_domain(params):
     # Nginx vhost offline just to discover DNS cannot be safely removed.
     if managed:
         _cloudflare_remove_owned_record(host, legacy_owned_vhost=owned, dry_run=True)
+        if not PREPROD:
+            from autokom_ha_dns import marker, _change
+            if marker(host) and _change(host, env, None, False, None, retiring=True) != 'PRIMARY':
+                raise BrokerError('AUTOKOM_HA_DNS_RETIRE_FAILED: Domaine HA non retiré.')
     # `_deactivate_owned_vhost` validates the marker and restores on failure.
     _deactivate_owned_vhost(host, env)
     dns_cleanup = {'deleted': False}
@@ -961,7 +1141,7 @@ def _remove_owned_domain(params):
             'dns_record_deleted': dns_cleanup.get('deleted') is True}
 
 
-def _nginx_config(host,port,tls=False,*,gateway_port=None,gateway_hostname=None):
+def _nginx_config(host,port,tls=False,*,gateway_port=None,gateway_hostname=None,vpn_address=None):
     if type(port)!=int or not 1024<=port<=65535:raise BrokerError('Port upstream invalide.')
     safe_host=valid_hostname(host)
     extra = ''
@@ -983,7 +1163,7 @@ def _nginx_config(host,port,tls=False,*,gateway_port=None,gateway_hostname=None)
         )
     if tls:
         cert='/etc/letsencrypt/live/'+safe_host
-        return (f'server {{\n    listen 80;\n    server_name {safe_host};\n'
+        rendered = (f'server {{\n    listen 80;\n    server_name {safe_host};\n'
             f'    location ^~ /.well-known/acme-challenge/ {{ root {WEBROOT}; default_type text/plain; try_files $uri =404; }}\n'
             '    location / { return 308 https://$host$request_uri; }\n}\n'
             f'server {{\n' + https_listens() + f'    server_name {safe_host};\n'
@@ -995,9 +1175,17 @@ def _nginx_config(host,port,tls=False,*,gateway_port=None,gateway_hostname=None)
             '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n'
             '        proxy_set_header X-Forwarded-Proto https;\n'
             '        proxy_connect_timeout 5s;\n        proxy_read_timeout 60s;\n    }\n}\n')
+        return preview.private_render(rendered, vpn_address) if vpn_address else rendered
     return (f'server {{\n    listen 80;\n    server_name {safe_host};\n'
             f'    location ^~ /.well-known/acme-challenge/ {{ root {WEBROOT}; default_type text/plain; try_files $uri =404; }}\n'
             '    location / { return 503; }\n}\n')
+
+def _customer_nginx_config(host, state, vpn_address=None):
+    options = {'gateway_port': state.get('gateway_port'), 'gateway_hostname': state.get('gateway_hostname')}
+    if vpn_address:
+        options['vpn_address'] = vpn_address
+    return _nginx_config(host, state['port'], tls=True, **options)
+
 
 def _prepare_public_acme_webroot():
     """Use the existing public AUTOKOM ACME root, outside private Django state.
@@ -1143,7 +1331,8 @@ def _issue_customer_certificate(host, *, managed):
                 raise BrokerError('AUTOKOM_ACME_DNS01_PLUGIN_MISSING: '
                                   'Exécuter sudo autokom recover --apply pour installer '
                                   'le plugin Certbot officiel avant de publier.')
-            credentials = ensure_certbot_credentials(settings['token'])
+            credentials = (ensure_certbot_credentials(settings['token'], folder=Path('/etc/autokom-preprod/acme'))
+                           if PREPROD else ensure_certbot_credentials(settings['token']))
             challenge = certbot_dns01_args(host, credentials)
         except DNS01Error as exc:
             raise BrokerError('AUTOKOM_ACME_DNS01_SETUP_FAILED: '
@@ -1184,12 +1373,12 @@ def _customer_https_probe_address():
     return addresses[0] if addresses else '127.0.0.1'
 
 
-def _customer_https_probe_once(host, healthcheck, address):
+def _customer_https_probe_once(host, healthcheck, address, *, port=443):
     """Return a real HTTPS response with CA and hostname verification enabled."""
     context = ssl.create_default_context()
-    with socket.create_connection((address, 443), timeout=6) as raw:
+    with socket.create_connection((address, port), timeout=(3 if port != 443 else 6)) as raw:
         with context.wrap_socket(raw, server_hostname=host) as connection:
-            connection.settimeout(6)
+            connection.settimeout(3 if port != 443 else 6)
             connection.sendall(('GET ' + healthcheck + ' HTTP/1.1\r\nHost: ' + host +
                                 '\r\nConnection: close\r\n\r\n').encode('ascii'))
             response = http.client.HTTPResponse(connection)
@@ -1221,7 +1410,7 @@ def _customer_https_failure_category(exc):
     return 'connect-failed'
 
 
-def _verify_customer_https(host, healthcheck):
+def _verify_customer_https(host, healthcheck, *, address=None, port=443):
     """Prove the customer HTTPS vhost works on the REAL ingress listener.
 
     HTTPS must be validated with the requested hostname in SNI and certificate
@@ -1234,12 +1423,14 @@ def _verify_customer_https(host, healthcheck):
             or any(ch in healthcheck for ch in ('\r', '\n', '#', '%', '\\'))
             or len(healthcheck) > 128):
         raise BrokerError('AUTOKOM_HTTPS_HEALTHCHECK_INVALID: Chemin de validation refusé.')
-    address = _customer_https_probe_address()
+    address = address or _customer_https_probe_address()
     last_status = 0
     last_problem = None
-    for attempt in range(5):
+    attempts = 3 if port != 443 else 5
+    for attempt in range(attempts):
         try:
-            last_status = _customer_https_probe_once(host, healthcheck, address)
+            last_status = (_customer_https_probe_once(host, healthcheck, address) if port == 443
+                           else _customer_https_probe_once(host, healthcheck, address, port=port))
             last_problem = None
         except (ssl.SSLError, OSError, http.client.HTTPException, UnicodeEncodeError) as exc:
             last_problem = _customer_https_failure_category(exc)
@@ -1249,7 +1440,7 @@ def _verify_customer_https(host, healthcheck):
             # A permanently invalid certificate must not be ignored or retried.
             if last_problem == 'certificate-invalid':
                 break
-            if attempt < 4:
+            if attempt < attempts - 1:
                 time.sleep(1)
             continue
         if 200 <= last_status < 400:
@@ -1261,7 +1452,7 @@ def _verify_customer_https(host, healthcheck):
                        last_status, attempt + 1)
         if last_status not in (502, 503, 504):
             break
-        if attempt < 4:
+        if attempt < attempts - 1:
             time.sleep(1)
     if last_problem is not None:
         # An optional loopback comparison is diagnostic only, NEVER a pass.
@@ -1309,6 +1500,9 @@ def _log_customer_upstream_state(state, host):
 def _proxy_apply(host, environment, *, managed=False):
     valid_hostname(host); valid_id(environment)
     state = _load_state(environment)
+    vpn_address = preview.policy(STATE, environment)
+    if vpn_address:
+        wireguard.ready(run, _runtime_dns_env().get('AUTOKOM_INGRESS_IPV4', ''))
     if not state: raise BrokerError('Aucune version saine en service pour cet environnement.')
     # Never steal a vhost owned by a different application.
     for directory in (PROXY, ENABLED):
@@ -1331,6 +1525,7 @@ def _proxy_apply(host, environment, *, managed=False):
         raise BrokerError('AUTOKOM_DOMAIN_VHOST_DANGLING: Lien Nginx absent ou modifié.')
     old = path.read_text(encoding='utf-8') if path.exists() else None
     had_link = symlink.is_symlink()
+    old_private_dns = bool(vpn_address and preview.dns_path(host).exists())
 
     def publish(content):
         with tempfile.NamedTemporaryFile('w', dir=PROXY, delete=False,
@@ -1363,10 +1558,14 @@ def _proxy_apply(host, environment, *, managed=False):
             _issue_customer_certificate(host, managed=managed)
         phase = 'nginx_https'
         logger.info('AUTOKOM_DOMAIN_ACTIVATION phase=%s status=started host=%s', phase, host)
-        publish(_nginx_config(host, state['port'], tls=True, gateway_port=state.get('gateway_port'),gateway_hostname=state.get('gateway_hostname')))
+        publish(_customer_nginx_config(host, state, vpn_address))
         phase = 'https_verify'
         try:
-            _verify_customer_https(host, state.get('healthcheck', '/'))
+            if vpn_address:
+                preview.publish_dns(host)
+                preview.verify_private_https(sys.modules[__name__], host, state.get('healthcheck', '/'))
+            else:
+                _verify_customer_https(host, state.get('healthcheck', '/'))
         except BrokerError:
             _log_customer_upstream_state(state, host)
             raise
@@ -1377,6 +1576,8 @@ def _proxy_apply(host, environment, *, managed=False):
     except Exception as exc:
         # Retain the exact prior healthy vhost; don't expose a half-built
         # HTTPS configuration referencing a missing certificate.
+        if vpn_address and not old_private_dns:
+            preview.remove_dns(host)
         logger.warning('AUTOKOM_DOMAIN_ACTIVATION phase=%s status=failed category=%s host=%s',
                        phase, type(exc).__name__, host)
         if old is not None:
@@ -1424,17 +1625,27 @@ def _domain_inspect(params):
             tls_detected(contents) and expected_upstream in contents and
             '/etc/letsencrypt/live/'+host+'/fullchain.pem' in contents and
             (Path('/etc/letsencrypt/live')/host/'fullchain.pem').is_file())
+    if active and preview.policy(STATE, env):
+        if not contents.startswith(preview.MARKER):
+            return {'active': False}
+        try:
+            preview.verify_split_dns(sys.modules[__name__], host)
+        except BrokerError:
+            return {'active': False}
+        return {'active': True}
     if active:
         # A valid local vhost is NOT proof of publicly reachable DNS.
         expected_ip=_runtime_dns_env().get('AUTOKOM_INGRESS_IPV4','')
         try:ipaddress.IPv4Address(expected_ip)
         except ValueError:
             raise BrokerError('AUTOKOM_INGRESS_IPV4_MISSING: IPv4 publique non configurée.')
-        active=expected_ip in _dig('A',host)
+        answers = _dig('A', host)
+        ha_ip = _ha_ingress(host, expected_ip, env) if expected_ip not in answers else None
+        active = expected_ip in answers or bool(ha_ip and ha_ip in answers)
     return {'active':bool(active)}
 
 
-def _deactivate_owned_vhost(host, environment):
+def _deactivate_owned_vhost(host, environment, *, validate_only=False):
     """Remove only a host explicitly assigned to an environment by AUTOKOM.
 
     Never remove unrelated Nginx files; if Nginx validation/reload fails,
@@ -1444,6 +1655,8 @@ def _deactivate_owned_vhost(host, environment):
     conf=PROXY/('autokom-customer-'+host+'.conf')
     link=ENABLED/conf.name
     owner=STATE/('domain-owner-'+host+'.txt')
+    if owner.is_symlink():
+        raise BrokerError('AUTOKOM_DOMAIN_OWNERSHIP_MISMATCH: Marqueur symbolique.')
     if not owner.is_file():
         if conf.exists() or conf.is_symlink() or link.exists() or link.is_symlink():
             raise BrokerError('AUTOKOM_DOMAIN_OWNERSHIP_MISSING: Vhost présent sans propriété enregistrée.')
@@ -1456,6 +1669,8 @@ def _deactivate_owned_vhost(host, environment):
     original=conf.read_bytes()
     if ('server_name '+host+';').encode() not in original:
         raise BrokerError('AUTOKOM_DOMAIN_VHOST_TAMPERED: Configuration inattendue.')
+    if validate_only:
+        return True
     link.unlink()
     conf.unlink()
     try:
@@ -1476,15 +1691,86 @@ def _deactivate_owned_vhost(host, environment):
             logger.error('AUTOKOM_DOMAIN_RESTORE_INCOMPLETE')
         raise BrokerError('AUTOKOM_DOMAIN_DEACTIVATION_FAILED: Nginx refusé, configuration restaurée.')
     owner.unlink()
+    if original.startswith(preview.MARKER.encode()):
+        preview.remove_dns(host)
     return True
 
 
-def _deprovision_environment(params):
-    """Explicit, owner-checked and retryable runtime teardown, not filesystem deletion.
+def _prepare_project_domain_release(hosts, entries, env):
+    if (not isinstance(entries, list) or len(entries) != len(hosts)
+            or any(not isinstance(entry, dict) or entry.get('hostname') not in hosts
+                   or type(entry.get('managed')) is not bool for entry in entries)
+            or {entry['hostname'] for entry in entries} != set(hosts)):
+        raise BrokerError('AUTOKOM_DOMAIN_LIST_INVALID: Réservations incohérentes.')
+    runtime = _runtime_dns_env()
+    suffix = str(runtime.get('AUTOKOM_MANAGED_DOMAIN_SUFFIX', '')).strip('.').lower()
+    approved = {name.strip() for name in runtime.get('AUTOKOM_PREPROD_ALLOWED_HOSTS', '').split(',')}
+    prepared = []
+    for entry in entries:
+        host, managed = entry['hostname'], entry['managed']
+        under_suffix = bool(suffix and host.endswith('.' + suffix))
+        if (managed != under_suffix or host in {suffix, 'backend.' + suffix, 'pre.' + suffix, 'ikom.mg', 'www.ikom.mg'}
+                or managed and not _managed_client_host(host, suffix)
+                or PREPROD and (not managed or suffix != 'auto.ikom.mg' or host not in approved)):
+            raise BrokerError('AUTOKOM_DOMAIN_SUFFIX_MISMATCH: Domaine hors périmètre.')
+        owned = _deactivate_owned_vhost(host, env, validate_only=True)
+        saved = None
+        if managed and not PREPROD:
+            from autokom_ha_dns import marker
+            saved = marker(host)
+            if saved and saved['environment'] != env:
+                raise BrokerError('AUTOKOM_DOMAIN_OWNERSHIP_MISMATCH: Domaine HA attribué ailleurs.')
+        if managed:
+            _cloudflare_remove_owned_record(host, legacy_owned_vhost=owned, ha_owner=saved, dry_run=True)
+        prepared.append((host, managed, owned, saved))
+    return prepared
 
-    Domain DNS records and domain ownership proofs stay in the database; no
-    Cloudflare record or Let's Encrypt certificate is deleted blindly.
-    """
+
+DELIVERY_UNIT = Path('/etc/systemd/system/autokom-ha-delivery.service')
+DELIVERY_STATE = Path('/var/lib/autokom/ha')
+
+
+def delivery_configured():
+    return (DELIVERY_UNIT.exists() or (DELIVERY_STATE / 'delivery-status.json').exists()
+            or (DELIVERY_STATE / 'published').exists())
+
+
+def delivery_module():
+    ha_dir = str(Path(__file__).resolve().parents[1] / 'ha')
+    if ha_dir not in sys.path:
+        sys.path.append(ha_dir)
+    import autokom_ha_delivery
+    return autokom_ha_delivery
+
+
+def _retire_runtime(params):
+    # The controller acquires the delivery lock before touching runtime state.
+    # Hold both, in that order, so an old reconciliation cannot restore a route.
+    if ('release_domains' not in params or PREPROD or not delivery_configured()):
+        return _runtime_lock_call(_deprovision_environment, params)
+    delivery = delivery_module()
+    fd = os.open(delivery.LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode) or os.fstat(fd).st_uid != 0:
+            raise BrokerError('AUTOKOM_HA_LOCK_INVALID: Verrou de réconciliation non conforme.')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise BrokerError('AUTOKOM_HA_CONTROLLER_BUSY: Réconciliation en cours, réessayez.') from exc
+        def remove(payload):
+            result = _deprovision_environment(payload)
+            try:
+                delivery.unroute_deleted([payload['environment_id']])
+            except (delivery.DeliveryError, OSError, ValueError, TypeError) as exc:
+                raise BrokerError('AUTOKOM_HA_ROUTE_REMOVE_FAILED: Retrait GCP non confirmé.') from exc
+            return result
+        return _runtime_lock_call(remove, params)
+    finally:
+        os.close(fd)
+
+
+def _deprovision_environment(params):
+    """Owner-checked, retryable teardown. Certificates are kept for reuse."""
     env=valid_id(params.get('environment_id'))
     hosts=params.get('hostnames')
     if not isinstance(hosts,list) or len(hosts)>100 or any(not isinstance(h,str) for h in hosts):
@@ -1519,8 +1805,25 @@ def _deprovision_environment(params):
             if hostname not in hosts:
                 raise BrokerError('AUTOKOM_DOMAIN_LIST_INCOMPLETE: Domaines gérés manquants.')
             owned.append(hostname)
-    # Stop external exposure before touching application containers.
+    release = 'release_domains' in params
+    if release:
+        prepared = _prepare_project_domain_release(hosts, params['release_domains'], env)
+        for host, managed, has_vhost, ha_owner in prepared:
+            if managed:
+                _cloudflare_remove_owned_record(host, legacy_owned_vhost=has_vhost, ha_owner=ha_owner)
+            if has_vhost:
+                _deactivate_owned_vhost(host, env)
+            if ha_owner:
+                from autokom_ha_dns import forget
+                forget(host)
+        owned = []
+    # Legacy callers return a cloud-managed A record to the primary.
+    # This path already holds the same runtime lock as the delivery timer.
     for host in owned:
+        if not PREPROD:
+            from autokom_ha_dns import marker, _change
+            if marker(host) and _change(host, env, None, False, None, retiring=True) != 'PRIMARY':
+                raise BrokerError('AUTOKOM_HA_DNS_RETIRE_FAILED: Domaine HA non retiré.')
         _deactivate_owned_vhost(host,env)
     for record,data in states:
         name=data['name']
@@ -1529,18 +1832,59 @@ def _deprovision_environment(params):
         present=subprocess.run(['docker','container','inspect',name],capture_output=True,timeout=12)
         if present.returncode==0:
             run(['docker','rm','-f',name],timeout=25)
+        elif release and not re.fullmatch(
+                rb'Error(?: response from daemon)?: No such (?:container|object): ' + name.encode('ascii'),
+                present.stderr.strip()):
+            raise BrokerError('AUTOKOM_RUNTIME_STOP_UNVERIFIED: État du conteneur non confirmé.')
         record.unlink(missing_ok=True)
-    return {'offline':True,'historical_state_retained':True}
+    if release and preview.policy(STATE, env):
+        preview.retire(sys.modules[__name__], env)
+    return {'offline':True,'historical_state_retained':True,'domains_released':release}
 
 
 def _activate_owned_domain(params):
     host=valid_hostname(params.get('hostname'))
     env=valid_id(params.get('environment_id'))
-    _check_dns(host,params.get('token'),params.get('managed') is True)
-    return _proxy_apply(host, env, managed=params.get('managed') is True)
+    managed = params.get('managed') is True
+    private = preview.policy(STATE, env)
+    if params.get('wireguard_only') is True and not private:
+        raise preview.error('STATE_INVALID', 'La politique WireGuard n’est pas installée.')
+    if private:
+        if not managed:
+            raise preview.error('DOMAIN', 'Domaine non géré incompatible avec WireGuard.')
+        preview._domain_names(sys.modules[__name__], env, [host], require_all=False)
+        # DNS-01 proves the managed hostname without a public A record.
+    else:
+        _check_dns(host,params.get('token'),params.get('managed') is True)
+    return _proxy_apply(host, env, managed=managed)
+
+
+def _preview_provision_exception(exc):
+    code = str(exc)
+    if not re.fullmatch(r'AUTOKOM_PREVIEW_[A-Z0-9_]{3,60}', code):
+        code = 'AUTOKOM_PREVIEW_VPN_UNAVAILABLE'
+    return BrokerError(code + ': Préparation du réseau WireGuard non confirmée.')
 
 
 def handle(action,params):
+    if PREPROD and action.startswith('domain.'):
+        if not isinstance(params, dict):
+            raise BrokerError('Paramètres non valides.')
+        names = ([params['hostname']] if 'hostname' in params else []) + (params.get('managed_hosts') or [])
+        suffix = _runtime_dns_env().get('AUTOKOM_MANAGED_DOMAIN_SUFFIX', '')
+        if suffix != 'auto.ikom.mg':
+            raise BrokerError('AUTOKOM_PREPROD_CONFIG_INVALID: Suffixe inattendu.')
+        if any(not _managed_client_host(valid_hostname(host), suffix)
+               or host in {'pre.' + suffix, 'backend.' + suffix} for host in names):
+            raise BrokerError('AUTOKOM_PREPROD_DOMAIN_DENIED: Domaine hors périmètre.')
+        approved = {name.strip() for name in _runtime_dns_env().get('AUTOKOM_PREPROD_ALLOWED_HOSTS', '').split(',')}
+        if any(host not in approved for host in names):
+            raise BrokerError('AUTOKOM_PREPROD_HOST_NOT_APPROVED: Domaine non attribué à cette instance.')
+        if action in {'domain.verify', 'domain.activate'} and params.get('managed') is not True:
+            raise BrokerError('AUTOKOM_PREPROD_DOMAIN_DENIED: Domaine personnalisé désactivé.')
+        if action == 'domain.dns.create':
+            return _runtime_lock_call(lambda p: _cloudflare_record(p['hostname']), params)
+
     if not isinstance(params,dict):raise BrokerError('Paramètres invalides.')
     if action=='ping':
         try:jenkins_config();configured=True
@@ -1559,16 +1903,49 @@ def handle(action,params):
         return {'authenticated':True}
     if action.startswith('jenkins.'):
         return jenkins_action(action,params)
-    if action=='runtime.deploy':return _docker_deploy(params)
+    if action=='runtime.deploy':
+        if 'restore' in params:
+            raise BrokerError('AUTOKOM_RESTORE_SCOPE_INVALID')
+        return _docker_deploy(params)
+    if action=='runtime.restore':
+        if not isinstance(params.get('restore'), dict):
+            raise BrokerError('AUTOKOM_RESTORE_SCOPE_INVALID')
+        return _docker_deploy(params)
+    if action in ('preview.status', 'preview.visibility', 'preview.credentials'):
+        try:
+            if action == 'preview.status':
+                _, environment = preview.requested(sys.modules[__name__], params)
+                def read_preview_status(p):
+                    if not preview.policy(STATE, environment):
+                        return {'private': False, 'issued': False}
+                    return {'private': True, **preview.credentials(sys.modules[__name__],
+                            {**p, 'operation': 'status'})}
+                return _runtime_lock_call(read_preview_status, params)
+            if action == 'preview.visibility':
+                return preview.visibility(sys.modules[__name__], params)
+            return _runtime_lock_call(lambda p: preview.credentials(sys.modules[__name__], p), params)
+        except wireguard.WireGuardError as exc:
+            raise _preview_provision_exception(exc) from exc
+        except (OSError, ValueError) as exc:
+            raise BrokerError('AUTOKOM_PREVIEW_VPN_UNAVAILABLE: Tunnel WireGuard non disponible.') from exc
     if action=='runtime.rollback':return _runtime_lock_call(_rollback,params)
     if action=='runtime.commit':return _runtime_lock_call(_commit,params)
     if action=='runtime.commit_pair':return _runtime_lock_call(_commit_pair,params)
-    if action=='runtime.deprovision':return _runtime_lock_call(_deprovision_environment,params)
+    if action=='runtime.deprovision':return _retire_runtime(params)
     if action=='ha.application.status':
+        if PREPROD:
+            return {'application': {'status':'UNAVAILABLE','healthy_replicas':0,
+                     'http_lb_ready':False,'public_https_ready':False,'requested_replicas':1}}
         env=valid_id(params.get('environment_id'))
+<<<<<<< HEAD
         if not ha_feature_enabled():
             return {'application':{'status':'HA_SUSPENDED','healthy_replicas':0,
                     'requested_replicas':1,'http_lb_ready':False,'public_https_ready':False}}
+=======
+        if preview.policy(STATE, env):
+            return {'application': {'status':'UNAVAILABLE','healthy_replicas':0,
+                     'http_lb_ready':False,'public_https_ready':False,'requested_replicas':1}}
+>>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
         path=Path('/var/lib/autokom/ha/delivery-status.json')
         default={'status':'NOT_DEPLOYED','healthy_replicas':0,'http_lb_ready':False,
                  'public_https_ready':False,'requested_replicas':1}
@@ -1589,12 +1966,28 @@ def handle(action,params):
             status=str(row.get('status','UNKNOWN'))
             if not re.fullmatch(r'[A-Z0-9_]{3,60}',status):status='UNKNOWN'
             selected=row.get('ha') is True
+            observed_at=report.get('updated')
+            fresh=(type(observed_at) is int and 0 <= time.time() - observed_at <= 330)
+            public_ready=(selected and fresh and status=='PUBLIC_HTTPS_ACTIVE' and health>=2
+                          and report.get('public_routing_verified') is True)
+            if status=='PUBLIC_HTTPS_ACTIVE' and not public_ready:
+                status='UNAVAILABLE'
             return {'application':{'status':status,'healthy_replicas':health,
                     'requested_replicas':2 if selected else 1,
-                    'http_lb_ready':status=='HTTP_LB_READY_NOT_HTTPS',
-                    'public_https_ready':False}}
+                    'http_lb_ready':status in ('HTTP_LB_READY_NOT_HTTPS','PUBLIC_DNS_PROPAGATING','PUBLIC_HTTPS_ACTIVE'),
+                    'public_https_ready':public_ready}}
         except (OSError,ValueError,TypeError,AttributeError):
             return {'application':default}
+    if action=='runtime.dynamic.preview':
+        return _dynamic_preview(params)
+    if action=='runtime.dynamic.check':
+        from autokom_dynamic_checks import inspect_candidate
+        env, rid = valid_id(params.get('environment_id')), valid_id(params.get('run_id'))
+        state = _load_state(env)
+        if (not state or state.get('run_id') != rid or state.get('ingress_mode') != ingress.MODE
+                or not ingress.probe_relay(valid_container_name(state.get('name')), state.get('port'))):
+            raise BrokerError('AUTOKOM_DYNAMIC_CANDIDATE_MISSING: Candidat non vérifié.')
+        return inspect_candidate(state['port'], state['healthcheck'])
     if action=='runtime.status':
         env=valid_id(params.get('environment_id'))
         return {'runtime':_load_state(env)}
@@ -1630,13 +2023,25 @@ def handle(action,params):
     if action=='domain.dns.create':
         return _cloudflare_record(valid_hostname(params.get('hostname')))
     if action=='domain.activate':
+        if params.get('environment_id') and preview.policy(STATE, valid_id(params.get('environment_id'))):
+            try:
+                wireguard.provision(run, wait=params.get('wait_preview_provision') is True)
+            except wireguard.WireGuardError as exc:
+                raise _preview_provision_exception(exc) from exc
         # Serialise Nginx / Certbot with runtime deploy, rollback and removal.
         # A domain retry cannot rewrite a vhost while another release changes state.
         return _runtime_lock_call(_activate_owned_domain,params)
     if action=='domain.remove':
         return _runtime_lock_call(_remove_owned_domain, params)
     if action=='domain.deactivate':
-        return _runtime_lock_call(lambda p: {'deactivated':_deactivate_owned_vhost(valid_hostname(p.get('hostname')),valid_id(p.get('environment_id')))},params)
+        def deactivate(p):
+            host, env = valid_hostname(p.get('hostname')), valid_id(p.get('environment_id'))
+            if not PREPROD:
+                from autokom_ha_dns import marker, _change
+                if marker(host) and _change(host, env, None, False, None, retiring=True) != 'PRIMARY':
+                    raise BrokerError('AUTOKOM_HA_DNS_RETIRE_FAILED: Domaine HA non retiré.')
+            return {'deactivated': _deactivate_owned_vhost(host, env)}
+        return _runtime_lock_call(deactivate, params)
     raise BrokerError('Opération non autorisée.')
 
 class Handler(socketserver.StreamRequestHandler):
@@ -1644,7 +2049,7 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             creds=self.request.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12)
             _,uid,_=struct.unpack('3i',creds)
-            if uid not in (0,pwd.getpwnam('autokom').pw_uid):
+            if uid not in (0,pwd.getpwnam(SERVICE_USER).pw_uid):
                 raise BrokerError('Identité du client Unix refusée.')
             line=self.rfile.readline(MAX_REQUEST+1)
             if len(line)>MAX_REQUEST or not line.endswith(b'\n'):
@@ -1691,14 +2096,15 @@ def _prepare_socket_directory():
     details = directory.lstat()
     if not stat.S_ISDIR(details.st_mode) or details.st_uid != 0:
         raise BrokerError('Propriétaire du répertoire Unix non conforme.')
-    gid = pwd.getpwnam('autokom').pw_gid
+    gid = pwd.getpwnam(SERVICE_USER).pw_gid
     os.chown(directory, 0, gid)
     os.chmod(directory, 0o750)
 
 
 def _runtime_lock_call(action, params):
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd=os.open(STATE/'.deploy.lock',os.O_WRONLY|os.O_CREAT,0o600)
+    fd=os.open(NGINX_LOCK if PREPROD else STATE/'.deploy.lock',
+               os.O_WRONLY|os.O_CREAT|getattr(os,'O_NOFOLLOW',0),0o600)
     try:
         fcntl.flock(fd,fcntl.LOCK_EX)
         return action(params)
@@ -1747,7 +2153,7 @@ def main():
     IMAGES.mkdir(parents=True,exist_ok=True,mode=0o750)
     threading.Thread(target=_ingress_watchdog,name='autokom-ingress-watchdog',daemon=True).start()
     with Server(str(SOCKET),Handler) as server:
-        os.chown(SOCKET,0,pwd.getpwnam('autokom').pw_gid)
+        os.chown(SOCKET,0,pwd.getpwnam(SERVICE_USER).pw_gid)
         os.chmod(SOCKET,0o660)
         server.serve_forever(poll_interval=0.4)
 

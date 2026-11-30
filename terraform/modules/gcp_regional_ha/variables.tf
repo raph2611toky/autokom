@@ -36,11 +36,11 @@ variable "machine_type" {
 }
 variable "boot_disk_size_gb" {
   type        = number
-  default     = 100
+  default     = 70
   description = "Taille du disque systeme des workers du MIG (Go)."
   validation {
-    condition     = var.boot_disk_size_gb >= 100 && floor(var.boot_disk_size_gb) == var.boot_disk_size_gb
-    error_message = "Le disque systeme doit faire au moins 100 Go."
+    condition     = var.boot_disk_size_gb >= 70 && floor(var.boot_disk_size_gb) == var.boot_disk_size_gb
+    error_message = "Le disque systeme doit faire au moins 70 Go."
   }
 }
 variable "boot_image" {
@@ -79,7 +79,7 @@ variable "min_replicas" {
 }
 variable "max_replicas" {
   type    = number
-  default = 6
+  default = 5
 }
 variable "cpu_target" {
   type    = number
@@ -111,13 +111,22 @@ variable "application_startup_script" {
 variable "enable_https" {
   type        = bool
   default     = false
-  description = "Pour activer HTTPS, faire pointer le domaine vers l'IP du LB."
+  description = "Ajoute le proxy HTTPS et la règle globale sur le port 443. Ne change pas les DNS."
 }
 variable "domain_name" {
   type        = string
   default     = null
   nullable    = true
   description = "FQDN pour certificat gere GCP, exemple www.exemple.mg."
+}
+variable "https_dns_zone" {
+  type        = string
+  default     = null
+  description = "Suffixe DNS du certificat wildcard Certificate Manager, sans * ni point final. Préparation indépendante de enable_https."
+  validation {
+    condition     = var.https_dns_zone == null ? true : length(var.https_dns_zone) <= 251 && can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.https_dns_zone))
+    error_message = "https_dns_zone doit être un suffixe DNS comme auto.ikom.mg, en minuscules, sans wildcard ni point final."
+  }
 }
 variable "restrict_mig_ingress" {
   type        = bool

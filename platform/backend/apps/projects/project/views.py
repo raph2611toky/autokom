@@ -1,4 +1,7 @@
+from django.conf import settings
 from django.db import transaction
+from rest_framework import serializers
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from rest_framework.parsers import JSONParser
 from rest_framework.exceptions import ValidationError, PermissionDenied, NotFound
@@ -10,7 +13,7 @@ from apps.accounts.user.models import User
 from apps.organizations.models import OrganizationMembership
 from apps.projects.project.serializers import (ProjectSerializer, ProjectCreateSerializer,
     ProjectPatchSerializer, ProjectMemberSerializer, ProjectMemberCreateSerializer, ProjectMemberUpdateSerializer)
-from apps.projects.project.services import create_project
+from apps.projects.project.services import create_project, retire_project
 from helpers.responses import api_success
 from apps.projects.project.swagger.members_list import schema as members_list_schema
 from apps.projects.project.swagger.members_add import schema as members_add_schema
@@ -61,6 +64,35 @@ class ProjectListAPIView(APIView):
             return handle_error(exc, 'project_list')
 
 
+class ProjectNamePreviewThrottle(UserRateThrottle):
+    scope = 'project_name_preview'
+    rate = '30/min'
+
+
+class ProjectNamePreviewSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField()
+    name = serializers.CharField(max_length=160, trim_whitespace=True)
+
+
+class ProjectNamePreviewAPIView(APIView):
+    parser_classes = [JSONParser]
+    permission_classes = [IsClientUser]
+    throttle_classes = [ProjectNamePreviewThrottle]
+
+    def post(self, request):
+        try:
+            if getattr(settings, 'AUTOKOM_PLATFORM_PREPROD', False):
+                return api_success({'enabled': False}, 'La préproduction utilise des domaines préattribués.')
+            data = ProjectNamePreviewSerializer(data=request.data)
+            data.is_valid(raise_exception=True)
+            from apps.projects.project.naming import preview_project_address
+            address = preview_project_address(request.user, **data.validated_data)
+            return api_success({'enabled': True, 'hostname': address.hostname, 'suffixed': address.suffixed},
+                               'Sous-domaine vérifié. Réservation lors de la création du projet.')
+        except Exception as exc:
+            return handle_error(exc, 'project_name_preview')
+
+
 class ProjectCreateAPIView(APIView):
     parser_classes = [JSONParser]
     permission_classes = [IsClientUser]
@@ -71,7 +103,7 @@ class ProjectCreateAPIView(APIView):
             serializer.is_valid(raise_exception=True)
             project = create_project(request.user, serializer.validated_data)
             environment = project.environments.get(slug='production')
-            domain = environment.domains.first()
+            domain = environment.domains.filter(domain_type="SUBDOMAIN").first()
             return api_success({'project': ProjectSerializer(project).data,
                                 'environment_id': str(environment.id),
                                 'domain': domain.hostname if domain else None}, 'Projet créé et configuration initiale préparée.', 201)
@@ -86,7 +118,8 @@ class ProjectDetailAPIView(APIView):
     def get(self, request, project_id):
         try:
             project = get_project(request.user, project_id)
-            environments = [{'id': str(e.id), 'name': e.name, 'slug': e.slug, 'kind': e.kind}
+            environments = [{'id': str(e.id), 'name': e.name, 'slug': e.slug, 'kind': e.kind,
+                             'wireguard_only': e.wireguard_only, 'is_active': e.is_active}
                             for e in project.environments.all().order_by('created_at')]
             return api_success({'project': ProjectSerializer(project).data, 'environments': environments}, 'Projet consulté.')
         except Exception as exc:
@@ -144,16 +177,13 @@ class ProjectRestoreAPIView(APIView):
 class ProjectDeleteAPIView(APIView):
     """Safely take a project offline and hide it; preserve immutable release and audit history.
 
-    We deliberately do not cascade-delete PROTECT-related releases, accounts or domain
-    ownership proofs. Deprovisioning is retriable if the broker becomes unavailable.
+    Releases and accounts are retained. Names are released after confirmed teardown.
     """
     parser_classes = [JSONParser]
     permission_classes = [IsClientUser]
 
     def post(self, request, project_id):
         try:
-            from apps.deployments.runs.autokom_socket import request_control
-            from apps.deployments.runs.models import DeploymentRun
             project=get_project(request.user,project_id,write=True)
             if not (project.organization.owner_id == request.user.id or
                     OrganizationMembership.objects.filter(organization=project.organization,user=request.user,
@@ -161,20 +191,9 @@ class ProjectDeleteAPIView(APIView):
                 raise PermissionDenied('Suppression réservée au propriétaire ou administrateur de l’organisation.')
             if request.data.get('confirm_name') != project.name:
                 raise ValidationError({'confirm_name':'Saisissez le nom exact du projet pour confirmer.'})
-            environments=list(project.environments.all())
-            from apps.deployments.runs.models import StackDeployment
-            if (DeploymentRun.objects.filter(environment__in=environments,status__in=['QUEUED','RUNNING','PREPARED']).exists() or
-                StackDeployment.objects.filter(stack__project=project, status__in=['QUEUED','PREPARING','ACTIVATING','BLOCKED']).exists()):
-                raise ValidationError({'project':'Publication en cours : attendre sa fin avant la suppression.'})
-            for env in environments:
-                request_control('runtime.deprovision', {
-                    'environment_id':str(env.id),
-                    'hostnames':list(env.domains.values_list('hostname',flat=True)),
-                },timeout=65)
-            project.status=Project.Status.DELETED
-            project.save(update_fields=['status','updated_at'])
-            return api_success({'deleted':True,'history_retained':True},
-                'Projet retiré, publications arrêtées et domaines désactivés. Historique conservé pour audit.')
+            released = retire_project(project.pk)
+            return api_success({'deleted':True,'history_retained':True,'domains_released':released},
+                'Projet retiré et noms de domaine libérés. Historique conservé pour audit.')
         except Exception as exc:
             return handle_error(exc,'project_delete')
 

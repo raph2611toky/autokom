@@ -347,6 +347,8 @@ def configure_stack(user, project_id, attrs):
             raise ValidationError({kind: 'Branche introuvable ou non autorisée.'})
     with transaction.atomic():
         project = type(project).objects.select_for_update().get(pk=project.pk)
+        if project.environments.filter(wireguard_only=True).exists():
+            raise ValidationError({'preview': 'Désactivez le mode WireGuard avant de configurer deux services.'})
         existing = ServiceStack.objects.select_for_update().filter(project=project).first()
         if existing:
             if existing.deployments.filter(status__in=['QUEUED', 'PREPARING', 'ACTIVATING', 'BLOCKED']).exists():
@@ -355,6 +357,9 @@ def configure_stack(user, project_id, attrs):
             backend_env = existing.backend_environment
             stack = existing
         else:
+            if DeploymentRun.objects.filter(environment__project=project, trigger_type='ROLLBACK',
+                                            status__in=['QUEUED','RUNNING','PREPARED','BLOCKED']).exists():
+                raise DeploymentConflict('Restauration en cours ou à réconcilier.')
             frontend_env = Environment.objects.filter(project=project, slug='production').first()
             if frontend_env is None:
                 raise ValidationError('Environnement de production introuvable.')
@@ -480,6 +485,10 @@ def launch_stack(user, stack, *, idempotency_key=None, trigger=DeploymentRun.Tri
         front_sha = _select_branch_commit(user, frontend_cfg)
         back_sha = _select_branch_commit(user, backend_cfg)
     with transaction.atomic():
+        from apps.projects.project.models import Project
+        project = Project.objects.select_for_update().get(pk=stack.project_id)
+        if project.status != Project.Status.ACTIVE:
+            raise DeploymentConflict('Le projet n’est plus actif.')
         ServiceStack.objects.select_for_update().get(pk=stack.pk)
         existing = StackDeployment.objects.filter(idempotency_key=idem).first()
         if existing:

@@ -292,6 +292,195 @@ def source(doc):
     return path
 
 
+def send_security_report(doc, kind, report):
+    base = os.environ['AUTOKOM_API_BASE'].rstrip('/')
+    rid = doc['run_id']
+    payload = json.dumps(report, separators=(',', ':')).encode()
+    epoch = str(int(time.time()))
+    digest = hashlib.sha256(payload).hexdigest()
+    key = os.environ['AUTOKOM_RUNNER_SHARED_KEY'].encode()
+    proof = hmac.new(key, f'autokom-{kind}:v1:{epoch}:{rid}:{digest}'.encode(),
+                     hashlib.sha256).hexdigest()
+    req = Request(base + f'/api/internal/runner/deployments/{rid}/{kind}/',
+                  data=payload, headers={'Content-Type': 'application/json',
+                  'X-Autokom-Runner-Time': epoch, 'X-Autokom-Runner-Signature': proof},
+                  method='POST')
+    with build_opener(NoRedirect()).open(req, timeout=10) as response:
+        if response.status not in (200, 201):
+            raise ValueError('Rapport refusé.')
+        if kind == 'dast':
+            return json.loads(response.read(4096))['data']['status']
+
+
+def security_scan_dependencies(doc, path):
+    from autokom_sca_remediation import NPM_PROFILES, RemediationInputError, repair_lock, scan_tree, summary, targeted_overrides, validate_npm
+    before = scan_tree(path, execute)
+    count, secrets, rows = before
+    applied_overrides = {}
+    after = None
+    cfg = doc['build']
+    profile = cfg.get('profile') or ('vite' if cfg.get('method') == 'STATIC' else '')
+    is_npm = cfg.get('method') in ('STATIC','AUTO') and profile in NPM_PROFILES
+    if count and not secrets and is_npm:
+        lock = path/'package-lock.json'
+        with tempfile.TemporaryDirectory(prefix='autokom-lock-') as folder:
+            staged = Path(folder)
+            try:
+                for name in ('package.json','package-lock.json'):
+                    src = path/name
+                    if src.is_symlink() or not src.is_file() or src.stat().st_size > 8*1024**2:
+                        raise ValueError('Manifeste npm non pris en charge.')
+                    shutil.copyfile(src, staged/name)
+                package = path/'package.json'
+                original = {p.name:p.read_bytes() for p in (package,lock)}
+                overrides = targeted_overrides(validate_npm(staged), rows)
+                for attempt, options in [('npm audit fix', {}), ('npm update', {'refresh':True})] + (
+                        [('correctifs ciblés Trivy', {'targeted':overrides})] if overrides else []):
+                    for name,data in original.items():
+                        (staged/name).write_bytes(data)
+                    accepted = False
+                    try:
+                        buildkit_preflight()
+                        print(f'AUTOKOM_LOG: Tentative de correction compatible · {attempt}.', flush=True)
+                        if repair_lock(staged, staged, execute, **options):
+                            for p in (package,lock):
+                                p.write_bytes((staged/p.name).read_bytes())
+                            after = scan_tree(path, execute)
+                            accepted = not any(after[:2])
+                            if accepted:
+                                applied_overrides = options.get('targeted', {})
+                                break
+                            print(f'AUTOKOM_LOG: Nouveau scan Trivy · {after[0]} alerte(s) bloquante(s).', flush=True)
+                        else:
+                            print('AUTOKOM_LOG: npm n’a proposé aucun changement de lockfile.', flush=True)
+                    except RemediationInputError as exc:
+                        print(f'AUTOKOM_LOG: Correction npm non applicable · {exc}.', flush=True)
+                        break
+                    except (OSError, ValueError, TypeError, AttributeError, SystemExit):
+                        print(f'AUTOKOM_LOG: Correction {attempt} non confirmée · build isolé ou rescan indisponible.', flush=True)
+                    finally:
+                        if not accepted:
+                            for p in (package,lock):
+                                p.write_bytes(original[p.name])
+            except (OSError, ValueError, TypeError, AttributeError):
+                print('AUTOKOM_LOG: Correction npm compatible indisponible pour cette version.', flush=True)
+    report = summary(before, after, path/'package-lock.json', applied_overrides=applied_overrides)
+    report['npm'] = is_npm
+    if doc.get('sast_reports') is True:
+        try:
+            send_security_report(doc, 'sca', report)
+        except (OSError, ValueError, KeyError):
+            if report['remediated']:
+                fail('Correction npm non publiée : rapport de sécurité non enregistré.')
+            print('AUTOKOM_LOG: Rapport de dépendances indisponible.', flush=True)
+    elif report['remediated']:
+        fail('Correction npm non publiée : collecte des rapports désactivée.')
+    if report['remediated']:
+        print('AUTOKOM_LOG: %d alerte(s) Trivy corrigée(s) dans le build. Reporter le correctif dans GitHub.' % count, flush=True)
+    elif count or secrets:
+        fail('Trivy bloque : %d vulnérabilité(s) restante(s), %d secret(s). Consulter le rapport de sécurité.' %
+             (report['remaining'], report['secrets']))
+
+
+def jenkins_dast(doc):
+    stage('dast', 'RUNNING')
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        try:
+            status = send_security_report(doc, 'dast', {})
+        except (OSError, ValueError, TypeError, KeyError):
+            time.sleep(5)
+            continue
+        if status == 'JENKINS_DAST_PASSED':
+            stage('dast', 'SUCCESS')
+            print('AUTOKOM_LOG: DAST privé terminé · l’activation reste sous contrôle du broker.', flush=True)
+            return
+        if status == 'JENKINS_DAST_DEFERRED':
+            stage('dast', 'SKIPPED')
+            print('AUTOKOM_LOG: DAST privé non concluant sans variables live · contrôle AUTOKOM obligatoire.', flush=True)
+            raise SystemExit(12)
+        if status == 'JENKINS_DAST_FAILED':
+            break
+        time.sleep(5)
+    stage('dast', 'FAILED')
+    fail('DAST privé non confirmé. Le build ne sera pas activé.')
+
+def _sast_checkpoint(doc, path):
+    # Jenkins checkout is isolated per executor and cleaned before each build.
+    return path / ('.autokom-semgrep-' + doc['run_id'] + '.json')
+
+
+def _semgrep_env():
+    return {key: os.environ[key] for key in ('PATH', 'LANG', 'LC_ALL') if key in os.environ}
+
+
+def split_semgrep(doc):
+    from autokom_sast_report import scan_semgrep
+    path = source(doc)
+    rules = os.getenv('AUTOKOM_SEMGREP_RULES', '/usr/local/share/autokom-security/client-semgrep-rules.yml')
+    stage('sast', 'RUNNING')
+    try:
+        report, code = scan_semgrep(path, rules, _semgrep_env())
+        checkpoint = _sast_checkpoint(doc, path)
+        # Ignore source-provided content at this reserved path. Never follow it.
+        if checkpoint.is_symlink() or checkpoint.is_file():
+            checkpoint.unlink()
+        fd = os.open(checkpoint, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            json.dump({'report':report, 'code':code}, stream)
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        stage('sast', 'FAILED')
+        if doc.get('sast_reports') is True:
+            try:
+                send_security_report(doc,'sast',{'count':0,'rules':{},'ai':{'status':'DISABLED','analyzed':0},
+                                                  'scan_failed':True})
+            except (OSError, ValueError, KeyError):
+                print('AUTOKOM_LOG: Rapport d’échec SAST indisponible.', flush=True)
+        fail('Le contrôle Semgrep n’a pas produit de rapport valide.')
+    stage('sast', 'FAILED' if code else 'SUCCESS')
+    if code:
+        # The next stage records the advisory inference even on a blocked run.
+        print('AUTOKOM_LOG: Semgrep a signalé des résultats bloquants.', flush=True)
+    return code
+
+
+def split_deepsast(doc):
+    from autokom_sast_report import infer_locations
+    path = source(doc)
+    checkpoint = _sast_checkpoint(doc, path)
+    stage('deepsast', 'RUNNING')
+    try:
+        if checkpoint.is_symlink() or not checkpoint.is_file() or checkpoint.stat().st_size > 65536:
+            raise ValueError
+        saved = json.loads(checkpoint.read_text(encoding='utf-8'))
+        checkpoint.unlink()
+        report, code = saved['report'], saved['code']
+        locations = report.pop('locations')
+        shared = Path('/opt/autokom-deepsast')
+        enabled = (shared/'ready').is_file()
+        ai = infer_locations(path, locations, _semgrep_env(),
+             str(shared/'venv/bin/python') if enabled else None, str(shared/'model') if enabled else None)
+        report['ai'] = ai
+        result = {'COMPLETE':'SUCCESS', 'UNAVAILABLE':'FAILED'}.get(ai['status'], 'SKIPPED')
+        stage('deepsast', result)
+        if result == 'SUCCESS':
+            print('AUTOKOM_LOG: DeepSAST · inférence locale terminée · %d extrait(s).' % ai['analyzed'], flush=True)
+        elif result == 'FAILED':
+            print('AUTOKOM_LOG: DeepSAST indisponible. Vérifier autokom devsecops check.', flush=True)
+        else:
+            print('AUTOKOM_LOG: DeepSAST non exécuté · modèle absent ou aucun extrait compatible.', flush=True)
+        if doc.get('sast_reports') is True:
+            try:
+                send_security_report(doc, 'sast', report)
+            except (OSError, ValueError, KeyError):
+                print('AUTOKOM_LOG: Rapport SAST indisponible. Le verdict Semgrep est conservé.', flush=True)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        stage('deepsast', 'FAILED')
+        fail('Rapport Semgrep manquant ou invalide.')
+    # The verdict is deliberately delayed until both Jenkins stages have reported.
+    return code, result
+
+
 def scan(doc,kind):
     mode=doc.get('mode')
     if mode=='DEVOPS':
@@ -309,11 +498,43 @@ def scan(doc,kind):
             if not Path(rules).is_file() or not os.access(rules,os.R_OK):
                 fail('DevSecOps indisponible : règles Semgrep approuvées illisibles.')
             print('AUTOKOM_TECH:DevSecOps : analyse SAST Semgrep en cours.',flush=True)
-            execute(['semgrep','scan','--metrics','off','--config',rules,'--error',str(path)])
+            if doc.get('sast_reports') is not True and os.getenv('AUTOKOM_SAST_REPORTS') != '1':
+                execute(['semgrep','scan','--metrics','off','--config',rules,'--error',str(path)])
+            else:
+                from autokom_sast_report import collect
+                safe_env = {name: os.environ[name] for name in ('PATH', 'LANG', 'LC_ALL') if name in os.environ}
+                try:
+                    shared = Path('/opt/autokom-deepsast')
+                    enabled = (shared / 'ready').is_file()
+                    report, exit_code = collect(path, rules, safe_env,
+                        str(shared / 'venv/bin/python') if enabled else None,
+                        str(shared / 'model') if enabled else None,
+                        on_inference=lambda: stage('deepsast', 'RUNNING'))
+                except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+                    fail('Le contrôle Semgrep n’a pas produit de rapport valide.')
+                ai = report['ai']
+                if ai['status'] == 'COMPLETE':
+                    print('AUTOKOM_LOG: DeepSAST · inférence locale terminée · %d extrait(s).' % ai['analyzed'], flush=True)
+                    stage('deepsast', 'SUCCESS')
+                elif ai['status'] == 'UNAVAILABLE':
+                    print('AUTOKOM_LOG: DeepSAST · inférence indisponible. Vérifier autokom devsecops check.', flush=True)
+                    stage('deepsast', 'FAILED')
+                else:
+                    print('AUTOKOM_LOG: DeepSAST · aucun extrait compatible ou modèle non installé.', flush=True)
+                    stage('deepsast', 'SKIPPED')
+                try:
+                    send_security_report(doc, 'sast', report)
+                    print('AUTOKOM_LOG: Résumé SAST enregistré. DeepSAST reste consultatif.', flush=True)
+                except (OSError, ValueError):
+                    print('AUTOKOM_LOG: Rapport SAST indisponible. Le verdict Semgrep est conservé.', flush=True)
+                if exit_code:
+                    fail('Semgrep a détecté des résultats bloquants. Consulter le résumé SAST.')
         else:
             print('AUTOKOM_TECH:DevSecOps : analyse SCA et secrets Trivy en cours.',flush=True)
-            execute(['trivy','fs','--scanners','vuln,secret','--severity','HIGH,CRITICAL',
-                     '--exit-code','1','--no-progress',str(path)])
+            try:
+                security_scan_dependencies(doc, path)
+            except (OSError, ValueError, TypeError, AttributeError):
+                fail('Le contrôle Trivy n’a pas produit de rapport valide.')
     except SystemExit:
         stage(kind,'FAILED')
         raise
@@ -393,8 +614,22 @@ def protect_static_html_context(destination):
 
 
 def build(doc):
+    stage('build','RUNNING')
     path=source(doc)
     cfg=doc['build']
+    lock_digest = doc.get('remediated_lock_sha256')
+    if lock_digest:
+        from autokom_sca_remediation import MAX_LOCK
+        lock = path/'package-lock.json'
+        if (lock.is_symlink() or not lock.is_file() or lock.stat().st_size > MAX_LOCK or
+                hashlib.sha256(lock.read_bytes()).hexdigest() != lock_digest):
+            fail('Lockfile différent de celui validé par Trivy. Compilation refusée.')
+    manifest_digest = doc.get('remediated_manifest_sha256')
+    if manifest_digest:
+        package = path/'package.json'
+        if (package.is_symlink() or not package.is_file() or package.stat().st_size > 65536 or
+                hashlib.sha256(package.read_bytes()).hexdigest() != manifest_digest):
+            fail('Manifeste npm différent de celui validé par Trivy. Compilation refusée.')
     profile = cfg.get('profile') or ('vite' if cfg['method'] == 'STATIC' else '')
     if not isinstance(profile, str):
         fail('Recette frontend invalide.')
@@ -431,23 +666,8 @@ def build(doc):
             fail('Commande de démarrage personnalisée non autorisée pour Vite.')
         if cfg.get('runtime') != 'STATIC' or cfg.get('output_directory') != 'dist' or cfg.get('port') != 8080:
             fail('Configuration Vite statique invalide.')
-        package = path/'package.json'
-        lockfile = path/'package-lock.json'
-        if package.is_symlink() or lockfile.is_symlink() or not package.is_file() or not lockfile.is_file():
-            fail('Vite nécessite package.json et package-lock.json dans le dossier source.')
         try:
-            if package.stat().st_size > 65536: fail('Manifeste npm trop volumineux.')
-            parsed = json.loads(package.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            fail('package.json non valide.')
-        deps = {**(parsed.get('dependencies') or {}), **(parsed.get('devDependencies') or {})}
-        if 'vite' not in deps or 'build' not in (parsed.get('scripts') or {}):
-            fail('Projet Vite avec script build requis pour ce build gratuit.')
-        try:
-            from autokom_frontend_recipes import script_name
-            build_script = script_name(cfg.get('build_command'))
-            if build_script not in (parsed.get('scripts') or {}):
-                fail('Script npm demandé absent de package.json.')
+            _, build_script = validate_profile_source(path, profile, cfg)
         except ValueError as exc:
             fail(str(exc))
         # Base images are provisioned by BuildKit and should be digest-pinned in production.
@@ -491,8 +711,8 @@ def build(doc):
                 recipe, frontend_args = frontend_recipe(profile, cfg, doc)
             except ValueError as exc:
                 fail(str(exc))
-    stage('build','RUNNING')
     buildkit_preflight()
+    image_prefix = 'autokom-preprod-local' if os.getenv('AUTOKOM_RUNNER_PROFILE') == 'preprod' else 'autokom-local'
     with tempfile.NamedTemporaryFile(dir=artifact_dir,prefix='.building-',suffix='.tar',delete=False) as tmp:
         temp=Path(tmp.name)
     try:
@@ -526,12 +746,12 @@ def build(doc):
                          '--local','dockerfile='+str(trusted_dockerfile),
                          '--opt','filename=Dockerfile',
                          *(vite_build_args if profile == 'vite' else frontend_args),
-                         '--output','type=docker,name=autokom-local:'+rid+',dest='+str(temp)],timeout=1800)
+                         '--output','type=docker,name='+image_prefix+':'+rid+',dest='+str(temp)],timeout=1800)
         else:
             execute(['buildctl','build','--frontend','dockerfile.v0',
                      '--local','context='+str(path),'--local','dockerfile='+str(file.parent),
                      '--opt','filename='+file.name,
-                     '--output','type=docker,name=autokom-local:'+rid+',dest='+str(temp)],timeout=1800)
+                     '--output','type=docker,name='+image_prefix+':'+rid+',dest='+str(temp)],timeout=1800)
         if not 1024<=temp.stat().st_size<=8*1024**3:fail('Artefact Docker vide ou trop volumineux.')
         os.chmod(temp,0o640)
         os.rename(temp,dest)
@@ -541,7 +761,7 @@ def build(doc):
 
 
 def main():
-    if len(sys.argv)!=2 or sys.argv[1] not in ('metadata','metadata-line','private-source','sast','sca','build'):
+    if len(sys.argv)!=2 or sys.argv[1] not in ('metadata','metadata-line','mode','private-source','sast','sast-semgrep','deepsast','sca','build','dast'):
         fail('Phase de build inconnue.')
     doc=manifest()
     if sys.argv[1]=='metadata':
@@ -549,7 +769,20 @@ def main():
     elif sys.argv[1]=='metadata-line':
         # Strict single-line protocol; repo and SHA are validated in manifest().
         print(f"{doc['repository']} {doc['commit_sha']}")
+    elif sys.argv[1] == 'mode':
+        print(doc['mode'])
     elif sys.argv[1] == 'private-source':private_source(doc)
+    elif sys.argv[1] in ('sast-semgrep','deepsast','dast'):
+        if doc['mode'] != 'DEVSECOPS':
+            fail('Ce contrôle est réservé au mode DevSecOps.')
+        if sys.argv[1] == 'sast-semgrep':
+            if split_semgrep(doc): raise SystemExit(10)
+        elif sys.argv[1] == 'deepsast':
+            _, result = split_deepsast(doc)
+            if result == 'FAILED': raise SystemExit(11)
+            if result == 'SKIPPED': raise SystemExit(12)
+        else:
+            jenkins_dast(doc)
     elif sys.argv[1] in ('sast','sca'):scan(doc,sys.argv[1])
     else:build(doc)
 

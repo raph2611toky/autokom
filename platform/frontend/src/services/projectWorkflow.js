@@ -15,6 +15,9 @@ export function errorText(error) {
 
   const errors = error?.errors
   if (errors && typeof errors === 'object') {
+    if (/^AUTOKOM_PREVIEW_[A-Z0-9_]+$/.test(errors.code || '')) {
+      return error.message + ' (' + errors.code + ')'
+    }
     const details = Object.entries(errors).flatMap(([field, value]) =>
       (Array.isArray(value) ? value : [value]).filter(Boolean).map(v => `${field} : ${String(v)}`))
     if (details.length) return details.slice(0, 4).join(' · ')
@@ -123,12 +126,25 @@ export async function listRemoteProjectRecords() {
   return all
 }
 
-export async function getRemoteProjectDetail(id) {
+export async function getRemoteProjectDetail(id, { environmentId, runId } = {}) {
   const detail = await projectsApi.detail(id)
   const project = detail?.project
   if (!project) throw new Error('Projet absent de la réponse Django.')
   const environments = detail.environments || []
-  const env = environments.find(item => item.slug === 'production') || environments[0]
+  let env = environmentId ? environments.find(item => item.id === environmentId)
+    : environments.find(item => item.slug === 'production') || environments[0]
+  if (runId && env) {
+    const ordered = [env, ...environments.filter(item => item.id !== env.id)]
+    for (const candidate of ordered) {
+      try {
+        await deploymentsApi.detail(project.id, candidate.id, runId)
+        env = candidate
+        break
+      } catch (error) {
+        if (error?.status !== 404 || candidate === ordered.at(-1)) throw error
+      }
+    }
+  }
   if (!env) throw new Error('Environnement du projet introuvable.')
   const [configsResponse, runsResponse, domainsResponse, variablesResponse] = await Promise.all([
     projectsApi.configurations(project.id, env.id),
@@ -136,15 +152,16 @@ export async function getRemoteProjectDetail(id) {
     projectsApi.domains(project.id, env.id),
     projectsApi.variables(project.id, env.id),
   ])
-  return { project, environment: env, configurations: configsResponse?.configurations || [], runs: runsResponse?.runs || [], domains: domainsResponse?.domains || [], variables: variablesResponse?.variables || [], dnsSetup: domainsResponse?.dns_setup || null, runCount: runsResponse?.count ?? (runsResponse?.runs || []).length }
+  return { project, environment: env, environments, configurations: configsResponse?.configurations || [], runs: runsResponse?.runs || [], domains: domainsResponse?.domains || [], variables: variablesResponse?.variables || [], dnsSetup: domainsResponse?.dns_setup || null, runCount: runsResponse?.count ?? (runsResponse?.runs || []).length }
 }
 
 /** Création d'un projet puis mise à jour de son unique configuration initiale.
  * `onCreated` est appelé immédiatement après le POST : un échec ultérieur peut être repris
  * sans créer un second projet GitHub avec le même nom.
  */
-export async function saveRemoteProject(form, { onCreated = () => {} } = {}) {
+export async function saveRemoteProject(form, { onCreated = () => {}, onPreviewProgress } = {}) {
   const configurationValues = toBackendConfiguration(form)
+  const requestedKind = String(form.environment || 'production').toUpperCase()
   let projectId = form.backendProjectId || ''
   let envId = form.backendEnvironmentId || ''
   // Les offres payantes ne sont jamais accordees par le navigateur : Django valide
@@ -158,18 +175,17 @@ export async function saveRemoteProject(form, { onCreated = () => {} } = {}) {
       installation_id: Number(form.githubInstallationId),
       repository_id: Number(form.githubRepositoryId),
       name: form.projectName.trim(),
-      ...(form.domainMode === 'custom' && form.domain.trim() ? { domain: form.domain.trim() } : {}),
+      ...(requestedKind !== 'STAGING' && form.domainMode === 'custom' && form.domain.trim() ? { domain: form.domain.trim() } : {}),
     })
     projectId = created?.project?.id
     envId = created?.environment_id
     if (!projectId || !envId) throw new Error('Réponse de création de projet incomplète.')
-    onCreated({ backendProjectId: projectId, backendEnvironmentId: envId })
+    onCreated({ backendProjectId: projectId, backendEnvironmentId: envId, ...(created.domain ? { managedDomain: created.domain } : {}) })
   }
-  const requestedKind = String(form.environment || 'production').toUpperCase()
   if (!['PRODUCTION', 'STAGING', 'DEVELOPMENT'].includes(requestedKind)) throw new Error('Environnement invalide.')
   const environments = (await projectsApi.environments(projectId))?.environments || []
   let selected = environments.find(env => env.kind === requestedKind)
-  if (!selected) {
+  if (!selected || requestedKind === 'STAGING') {
     if (requestedKind === 'PRODUCTION') throw new Error('Environnement de production introuvable.')
     const name = requestedKind === 'STAGING' ? 'Préproduction' : 'Développement'
     const response = await projectsApi.createEnvironment(projectId, { name, kind: requestedKind })
@@ -177,6 +193,11 @@ export async function saveRemoteProject(form, { onCreated = () => {} } = {}) {
   }
   if (!selected?.id) throw new Error('Environnement demandé introuvable.')
   envId = selected.id
+  // An untouched setting must never make an existing preview public.
+  if (form.wireguardOnly === true && (requestedKind === 'STAGING' || form.previewConsole === true) &&
+      selected.wireguard_only !== true) {
+    await projectsApi.setPreviewAccess(projectId, envId, true, { onProgress: onPreviewProgress })
+  }
   onCreated({ backendProjectId: projectId, backendEnvironmentId: envId })
   // L’interface ne doit jamais présenter une offre non accordée comme activée.
   const offers = await projectsApi.offers(projectId, envId)
@@ -225,7 +246,8 @@ export function remoteProjectToForm(detail) {
     repository: project.repository_url, githubRepositoryId: project.repository_external_id,
     branch: cfg.branch || project.default_branch || 'main', workdir: cfg.root_directory || './',
     pipelineMode: (cfg.mode || 'DEVOPS').toLowerCase(),
-    environment: env.slug,
+    environment: (env.kind || env.slug).toLowerCase(),
+    wireguardOnly: env.wireguard_only === true,
     autoDeploy: Boolean(cfg.auto_deploy),
     frontendEnv: (detail.variables || []).filter(item => /^(?:VITE_|REACT_APP_|VUE_APP_|NEXT_PUBLIC_)/.test(item.key) && !item.secret_id).map(item => ({key:item.key, value:item.value})),
     frontendEnvTouched: false,

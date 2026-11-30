@@ -716,14 +716,24 @@ Une phase Jenkins interrompue reste à terminer, même si le paquet est install�
             fp.add_argument('--lines',type=int,default=80,help='Nombre de lignes du journal (1 à 1000)')
             fp.add_argument('-f','--follow',action='store_true',help='Suivre le journal en temps réel')
             fp.add_argument('--since',default=None,help='Période journalctl / Docker, ex. « 1 hour ago »')
+<<<<<<< HEAD
     subcommand('iac', help='Infrastructure as Code : autokom iac ha [list|logs|monitor|doctor|delivery|rights|suspend|teardown]')
+=======
+    subcommand('iac', help='Infrastructure as Code : autokom iac ha [list|apps|app|logs|monitor|doctor|delivery|rights]')
+>>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
     subcommand('dns', help='BIND9, Cloudflare et DNS')
     subcommand('runtime', help='Runtime Docker/Jenkins/socket et environnement')
     subcommand('app', help='Service Django AUTOKOM : setup, deploy, backend env, status, logs')
     subcommand('domains', help='Découverte et migration progressive des domaines vers ikom.mg')
+    deep = subcommand('devsecops', help='Préparer et vérifier DeepSAST')
+    deep.add_argument('action', choices=('check','apply'))
+    deep.add_argument('--deploy', action='store_true', help='Publier Django et React avec ces changements')
+    deep.add_argument('--auto-notify', action='store_true', help='Activer les notifications de sécurité automatiques')
     up = subcommand('update', help='Mise à jour privée via code GitHub (fast-forward uniquement)',
                     epilog='Exemple : sudo autokom update')
     up.add_argument('--check', action='store_true', help='Vérifier localement sans accéder à GitHub')
+    up.add_argument('channel', nargs='?', choices=('preprod',), help='Installer ou mettre à jour autokom-pre')
+    up.add_argument('--preprod', action='store_true', help='Mettre à jour uniquement le checkout master préproduction')
     return p
 
 
@@ -764,13 +774,15 @@ def main(argv=None):
             (len(arguments)>2 and arguments[1] == 'tsig' and arguments[2] == 'generate') or
             (len(arguments)>2 and arguments[1] == 'cloudflare' and arguments[2] in ('add','delete') and '--apply' in arguments))
         backend_domain_write = (cmd=='app' and len(arguments)>=3 and
-            arguments[1:3]==['backend','domain'] and '--apply' in arguments)
+            (arguments[1:3]==['backend','domain'] or
+             arguments[1:4]==['backend','domains','release-deleted']) and '--apply' in arguments)
         frontend_write = (cmd=='app' and len(arguments)>3 and arguments[1]=='frontend' and
                           arguments[2] in ('setup','deploy','rollback') and '--apply' in arguments)
         mutating=(env_edit or backend_domain_write or dns_write or frontend_write or
             (cmd=='domains' and '--apply' in arguments) or
             (cmd=='runtime' and '--apply' in arguments) or
-            (cmd in ('update','configure')) or
+            (cmd in ('update','configure') and '--check' not in arguments) or
+            (cmd=='devsecops' and arguments[1:2]==['apply']) or
             (cmd=='recover' and '--apply' in arguments) or
             (cmd=='app' and any(flag in arguments[1:] for flag in ('--mode-test','--mode-prod'))) or
             (cmd=='app' and len(arguments)>1 and arguments[1] in ('setup','deploy') and '--check' not in arguments) or
@@ -785,7 +797,11 @@ def main(argv=None):
             except SecurityError as exc:raise CLIError(str(exc)) from exc
     if arguments and arguments[0] == 'iac':
         if len(arguments) < 2 or arguments[1] != 'ha':
+<<<<<<< HEAD
             raise CLIError('Syntaxe : autokom iac ha [list|logs|monitor|doctor|delivery|rights|suspend|teardown]')
+=======
+            raise CLIError('Syntaxe : autokom iac ha [list|apps|app|logs|monitor|doctor|delivery|rights]')
+>>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
         from autokom_ha_admin import main as ha_main, HaError
         try:
             return ha_main(arguments[2:])
@@ -868,12 +884,25 @@ def main(argv=None):
     if not a.cmd:
         parser.print_help()
         return 0
+    if a.cmd == 'devsecops':
+        from autokom_deepsast_admin import main as deep_main
+        try:
+            return deep_main([a.action] + (['--deploy'] if a.deploy else []) + (['--auto-notify'] if a.auto_notify else []))
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            raise CLIError(str(exc) if type(exc) is RuntimeError else 'Installation DeepSAST non confirmée.') from None
+    if a.cmd == 'update' and a.channel == 'preprod':
+        from autokom_preprod_admin import update_and_deploy
+        try:
+            return update_and_deploy(a.check)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            raise CLIError(str(exc) if type(exc) is RuntimeError else 'Préproduction : étape non confirmée, voir la sortie précédente.') from None
     if a.cmd == 'update':
         from autokom_private_update import update as private_update, UpdateError
         if os.geteuid() != 0:
             raise CLIError('Utiliser sudo autokom update')
         try:
-            return private_update(ROOT, check=a.check)
+            return private_update(Path("/opt/autokom-preprod/source") if a.preprod else ROOT,
+                                  check=a.check, preprod=a.preprod)
         except UpdateError as exc:
             raise CLIError(str(exc)) from exc
     if a.cmd=='grafana':

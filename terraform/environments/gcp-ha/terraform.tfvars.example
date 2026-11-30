@@ -9,13 +9,13 @@ name_prefix     = "autokom-ha"
 
 # Les instances du MIG sont NOUVELLES ; ubuntu-server-2 et le serveur principal restent intacts : ni l'orchestrateur ni les serveurs existants ne sont modifies.
 machine_type       = "e2-custom-2-4096"
-boot_disk_size_gb   = 100
+boot_disk_size_gb   = 70
 assign_external_ip = false
 # Sortie internet : necessaire si bootstrap Ubuntu installe des paquets externes.
 # Cloud NAT couvre le sous-reseau entier, pas seulement les instances MIG.
 enable_cloud_nat  = false
 min_replicas       = 2
-max_replicas       = 6
+max_replicas       = 5
 cpu_target         = 0.55
 cooldown_seconds   = 90
 backend_port       = 8080
@@ -32,9 +32,12 @@ artifact_repository = "autokom-ha-images"
 bootstrap_mode                 = "validation"
 application_startup_script_file = ""
 
-# Phase initiale : HTTP pour test de reseau. Activer HTTPS apres creation DNS vers IP du LB.
-enable_https = false
-domain_name  = null
+# Laisser le listener 443 inactif jusqu'à validation du certificat.
+# https_dns_zone = "auto.ikom.mg" prépare *.auto.ikom.mg via un CNAME dédié.
+# Sans https_dns_zone, domain_name permet toujours le mode classique à un domaine.
+enable_https   = false
+domain_name    = null
+https_dns_zone = null
 
 # ATTENTION : 2+ machines + Load Balancer + IP globale generent des couts.
 # Conserver false jusqu'a revue du plan, quota, facturation et regles firewall.

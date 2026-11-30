@@ -90,16 +90,29 @@ def _atomic_result(directory: Path, run_id: str, digest_ref: str) -> None:
 
 
 def process_one(path: Path, *, token: str, queue: Path = QUEUE,
-                results: Path = RESULTS, root: Path = ROOT) -> str:
+                results: Path = RESULTS, root: Path = ROOT) -> str | None:
     data = _safe_file(path)
     rid, env = data['run_id'], data['environment_id']
     if not _active_run(env, rid, root):
         # Keep unmatched queue entry for diagnostic; remove only if no release exists.
         raise QueueError('Not current; no image published (old/rolled back run)')
+    state = json.loads((root / env / 'current.json').read_text(encoding='utf-8'))
+    if state.get('run_id') != rid or state.get('environment_id') != env:
+        raise QueueError('Active release changed during promotion')
+    if os.path.lexists(root / env / 'preview-access.json'):
+        path.unlink()
+        return None
+    restored = state.get('restored_image') is True
+    if restored:
+        from autokom_ha_registry import run_docker
+        image_id = state.get('image_digest', '')
+        if not re.fullmatch(r'sha256:[a-f0-9]{64}', image_id) or run_docker(
+                ['image','inspect','autokom-local:'+rid,'--format','{{.Id}}'], timeout=15).strip() != image_id:
+            raise QueueError('Restored image digest mismatch')
     image = image_tag(PROJECT, REGION, REPO, rid)
     digest = registry_manifest_digest(image, token)
     if digest is None:
-        digest_ref = publish(rid, PROJECT, REGION, REPO, from_archive=True,
+        digest_ref = publish(rid, PROJECT, REGION, REPO, from_archive=not restored,
                              identity='', token=token)
     else:
         digest_ref = image.split(':', 1)[0] + '@' + digest
@@ -126,7 +139,7 @@ def discover_local_releases(root: Path = ROOT, queue: Path = QUEUE,
         if folder.is_symlink() or not folder.is_dir() or not UUID.fullmatch(folder.name):
             continue
         # Previous pending means local release/rollback transaction unfinished.
-        if (folder / 'previous.json').exists():
+        if (folder / 'previous.json').exists() or os.path.lexists(folder / 'preview-access.json'):
             continue
         file = folder / 'current.json'
         if file.is_symlink() or not file.is_file():
@@ -143,7 +156,7 @@ def discover_local_releases(root: Path = ROOT, queue: Path = QUEUE,
         except (ValueError, OSError, QueueError, AttributeError):
             continue
         candidate = artifacts / (rid + '.tar')
-        if candidate.is_symlink() or not candidate.is_file():
+        if doc.get('restored_image') is not True and (candidate.is_symlink() or not candidate.is_file()):
             # Existing images can have been pruned. Do not try to rebuild them
             # or expose a GitHub dependency in this registry-only process.
             continue
@@ -186,6 +199,8 @@ def scan(queue: Path = QUEUE, results: Path = RESULTS, root: Path = ROOT,
     for path in candidates:
         try:
             digest_ref = process_one(path, token=token, queue=queue, results=results, root=root)
+            if digest_ref is None:
+                continue
             print('AUTOKOM_HA_IMAGE_PUBLISHED ' + path.stem + ' digest=' + digest_ref.rsplit('@', 1)[-1][:19], flush=True)
             successes += 1
         except (QueueError, PromotionError, OSError, ValueError, RuntimeError) as exc:

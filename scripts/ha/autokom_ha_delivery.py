@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Automatic AUTOKOM cloud delivery (private worker GCS manifests + app-specific zonal NEGs).
 
-This service is NOT a DNS or TLS cutover. It validates each replica with the
-GCP application health checker before changing the HTTP load balancer URL map.
-The main AUTOKOM HTTPS runtime stays active until a separate verified TLS cutover.
+It validates each replica and automatically routes eligible managed HA domains
+after verifying HTTPS against the exact release. The primary remains available.
 """
 from __future__ import annotations
 
@@ -25,7 +24,12 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from autokom_ha_registry import metadata_token
+<<<<<<< HEAD
 from autokom_ha_feature import is_enabled as ha_feature_enabled
+=======
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import autokom_ha_dns as ha_dns
+>>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
 
 PROJECT = 'plucky-stacker-480421-c4'
 REGION = 'us-central1'
@@ -37,7 +41,7 @@ PORT = 8080
 APP_MEMORY_BUDGET_MB = 3072
 APP_CPU_BUDGET_MILLICORES = 1600
 BASELINE_WORKERS = 2
-MAX_WORKERS = 6
+MAX_WORKERS = 5
 AUTOSCALER = 'autokom-ha-autoscaler'
 SCALE_IN_DELAY_SECONDS = 1800
 BUCKET = f'{PROJECT}-autokom-ha-state'
@@ -76,21 +80,22 @@ def api(method, url, data=None, *, missing_ok=False, timeout=35):
     return json.loads(raw) if raw else {}
 
 
-def compute(method, route, payload=None, missing_ok=False):
+def compute(method, route, payload=None, missing_ok=False, timeout=None):
     if not route.startswith('/') or '..' in route or '?' in route:
         raise DeliveryError('Invalid Compute API route')
-    return api(method, BASE + route, payload, missing_ok=missing_ok)
+    options = {'timeout': timeout} if timeout is not None else {}
+    return api(method, BASE + route, payload, missing_ok=missing_ok, **options)
 
 
-def operation(doc, scope):
+def operation(doc, scope, *, attempts=65, timeout=None):
     name = doc.get('name') if isinstance(doc, dict) else None
     if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,100}', name):
         raise DeliveryError('Compute operation ID missing')
     if scope not in ('global', 'regions/us-central1', 'zones/us-central1-a', 'zones/us-central1-f'):
         raise DeliveryError('Unapproved Compute operation scope')
     route = f'/global/operations/{name}' if scope == 'global' else f'/{scope}/operations/{name}'
-    for _ in range(65):
-        current = compute('GET', route)
+    for _ in range(attempts):
+        current = compute('GET', route, timeout=timeout) if timeout is not None else compute('GET', route)
         if current.get('status') == 'DONE':
             if current.get('error'):
                 raise DeliveryError('Compute operation finished with error')
@@ -162,6 +167,8 @@ def committed_apps():
         return candidates
     for folder in sorted(STATE.iterdir()):
         if not folder.is_dir() or folder.is_symlink() or not valid_uuid(folder.name):
+            continue
+        if os.path.lexists(folder / 'preview-access.json'):
             continue
         current = _private_json(folder / 'current.json')
         if not current or not current.get('cloud_delivery_requested') or current.get('environment_id') != folder.name:
@@ -340,7 +347,7 @@ def apply_capacity_floor(capacity, current_min):
     return True
 
 
-def deleted_environments(previous, apps):
+def deleted_environments(previous, apps, *, recorded=()):
     """Only remove routes of a previously owned release after local teardown.
 
     Project deletion broker removes both current.json and owner markers. Do
@@ -351,6 +358,7 @@ def deleted_environments(previous, apps):
     # Retry URL-map removal if the previous cycle failed. Removing a deleted
     # release is idempotent, and no live environment is ever targeted.
     candidates = list(previous.get('applications', [])) if isinstance(previous, dict) else []
+    candidates += [{'environment': env} for env in recorded]
     if isinstance(previous, dict):
         candidates += [{'environment': env} for env in previous.get('pending_deletions', [])
                        if isinstance(env, str)]
@@ -360,12 +368,51 @@ def deleted_environments(previous, apps):
         env = item.get('environment')
         if not valid_uuid(env) or env in active:
             continue
-        directory = STATE / env
-        if ((directory / 'current.json').exists() or
-                (directory / 'previous.json').exists() or selected_hosts(env)):
+        if not locally_retired(env):
             continue
         orphaned.append(env)
     return sorted(set(orphaned))
+
+
+def locally_retired(env):
+    directory = STATE / env
+    return (not directory.is_symlink() and not os.path.lexists(directory / 'current.json')
+            and not os.path.lexists(directory / 'previous.json') and not selected_hosts(env))
+
+
+def previous_manifests(workers):
+    """Recover ownership when an older status report already lost an entry."""
+    manifests = {}
+    for worker in workers:
+        doc = gcs_get('desired/' + worker['name'] + '.json')
+        if doc is None:
+            continue
+        if (not isinstance(doc, dict) or doc.get('schema') != 1
+                or doc.get('instance') != worker['name'] or doc.get('zone') != worker['zone']
+                or not isinstance(doc.get('applications'), list)):
+            raise DeliveryError('Invalid previous worker manifest')
+        if any(not isinstance(item, dict) or not valid_uuid(item.get('environment_id'))
+               for item in doc['applications']):
+            raise DeliveryError('Invalid application in previous worker manifest')
+        manifests[worker['name']] = doc
+    return manifests
+
+
+def withdraw_deleted(orphaned, manifests, tracked):
+    # Remove the route first; then withdraw only the retired workloads in the
+    # *existing* manifests. An unrelated application's DNS delay must not stop
+    # the retirement or cause its current placement to be disturbed.
+    orphaned = set(orphaned)
+    if not all(locally_retired(env) for env in orphaned):
+        raise DeliveryError('Environment has local state; withdrawal refused')
+    unroute_deleted(orphaned)
+    for name, doc in manifests.items():
+        apps = [app for app in doc['applications'] if app['environment_id'] not in orphaned]
+        if len(apps) != len(doc['applications']):
+            gcs_put('desired/' + name + '.json', {**doc, 'applications': apps})
+    if not all(ha_dns.clear_retired_marker(saved['host'], saved['environment'])
+               for saved in tracked if saved['environment'] in orphaned):
+        raise DeliveryError('Retired domain changed during cleanup')
 
 
 def unroute_deleted(environments):
@@ -387,6 +434,46 @@ def unroute_deleted(environments):
     operation(compute('PATCH', '/global/urlMaps/' + LB_MAP,
                       {'hostRules': rules, 'pathMatchers': matchers,
                        'fingerprint': doc.get('fingerprint')}), 'global')
+    return True
+
+
+def isolate_preview(environment, hosts):
+    """Fence an existing worker vhost at the shared LB, even with stale DNS."""
+    path_name = 'akp-' + environment.replace('-', '')[:20]
+    doc = compute('GET', '/global/urlMaps/' + LB_MAP, missing_ok=True, timeout=5)
+    if doc is None:
+        return False
+    rules = list(doc.get('hostRules') or [])
+    matchers = list(doc.get('pathMatchers') or [])
+    existing = next((row for row in rules if row.get('pathMatcher') == path_name), None)
+    if existing is None:
+        # No route was ever installed for this app, but check that an
+        # inconsistent route under another matcher cannot go unnoticed.
+        if any(set(hosts).intersection(row.get('hosts') or []) for row in rules):
+            raise DeliveryError('Unexpected preview hostname route')
+        return False
+    if not set(existing.get('hosts') or []).issubset(hosts):
+        raise DeliveryError('Preview route includes an unrelated hostname')
+    rules = [row for row in rules if row.get('pathMatcher') != path_name]
+    matchers = [row for row in matchers if row.get('name') != path_name]
+    rules.append({'hosts': hosts, 'pathMatcher': path_name})
+    matchers.append({'name': path_name, 'defaultUrlRedirect': {
+        'hostRedirect': 'preview-unavailable.invalid', 'pathRedirect': '/',
+        'redirectResponseCode': 'FOUND', 'stripQuery': True}})
+    operation(compute('PATCH', '/global/urlMaps/' + LB_MAP, {
+        'hostRules': rules, 'pathMatchers': matchers, 'fingerprint': doc.get('fingerprint')}, timeout=5),
+        'global', attempts=8, timeout=4)
+    # Confirm that the active map now points to the blocking matcher.
+    confirmed = compute('GET', '/global/urlMaps/' + LB_MAP, timeout=5)
+    rule = next((row for row in (confirmed.get('hostRules') or [])
+                 if row.get('pathMatcher') == path_name), {})
+    matcher = next((row for row in (confirmed.get('pathMatchers') or [])
+                    if row.get('name') == path_name), {})
+    redirect = matcher.get('defaultUrlRedirect') or {}
+    if (set(rule.get('hosts') or []) != set(hosts)
+            or matcher.get('defaultService') or matcher.get('pathRules') or matcher.get('routeRules')
+            or any(redirect.get(k) != v for k, v in matchers[-1]['defaultUrlRedirect'].items())):
+        raise DeliveryError('Private preview route not confirmed')
     return True
 
 
@@ -452,15 +539,23 @@ def ensure_backend(app, workers):
     return f'{BASE}/global/backendServices/{backend_name}', desired_backends
 
 
-def backend_healthy(app, backends):
+def backend_healthy(app, backends, *, expected=None):
     name = name_for(app, 'b')
-    count = 0
+    healthy = set()
+    allowed = {(worker['zone'], worker['name']) for worker in expected} if expected is not None else None
     for backend in backends:
-        doc = compute('POST', '/global/backendServices/' + name + '/getHealth', {'group': backend['group']})
+        group = backend['group']
+        zone = re.search(r'/zones/([a-z0-9-]+)/networkEndpointGroups/', group)
+        if not zone:
+            continue
+        doc = compute('POST', '/global/backendServices/' + name + '/getHealth', {'group': group})
         for status in doc.get('healthStatus') or []:
-            if status.get('healthState') == 'HEALTHY':
-                count += 1
-    return count
+            instance = str(status.get('instance', '')).rsplit('/', 1)[-1]
+            key = (zone[1], instance)
+            if (status.get('healthState') == 'HEALTHY' and instance and
+                    (allowed is None or key in allowed)):
+                healthy.add(key)
+    return len(healthy)
 
 
 def route_host(app, backend):
@@ -513,11 +608,11 @@ def _metrics_from_report(report):
         count = item.get('healthy_replicas', 0)
         count = count if type(count) is int and 0 <= count <= 20 else 0
         wanted = 2 if mode == 'ha' else 1
-        http_ready = int(item.get('status') == 'HTTP_LB_READY_NOT_HTTPS')
+        http_ready = int(item.get('status') in ('HTTP_LB_READY_NOT_HTTPS', 'PUBLIC_DNS_PROPAGATING', 'PUBLIC_HTTPS_ACTIVE'))
         for key, value in (('autokom_ha_app_replicas_requested', wanted),
                            ('autokom_ha_app_replicas_healthy', count),
                            ('autokom_ha_app_http_ready', http_ready),
-                           ('autokom_ha_app_https_ready', 0)):
+                           ('autokom_ha_app_https_ready', int(item.get('status') == 'PUBLIC_HTTPS_ACTIVE'))):
             lines.append(f'{key}{labels} {value}')
     return '\n'.join(lines) + '\n'
 
@@ -535,10 +630,10 @@ def _write_public_metrics(report, destination=PUBLIC_METRICS):
         if os.path.exists(temp): os.unlink(temp)
 
 
-def reconcile(*, dry_run=False):
+def reconcile(*, dry_run=False, public_dns=False):
     apps = committed_apps()
     workers = running_workers()
-    if len(workers) < 1:
+    if not workers and dry_run:
         raise DeliveryError('No healthy MIG workers')
     # In dry runs the same scaling proposal is reported without any mutation.
     previous = _private_json(REPORT, max_bytes=262144) or {}
@@ -557,12 +652,61 @@ def reconcile(*, dry_run=False):
                 decision['status'] = 'SCALING_UP'
         elif decision['status'] == 'INSUFFICIENT_CAPACITY' and capacity['required'] is None:
             decision['status'] = 'CAPACITY_LIMIT'
-    orphaned = deleted_environments(previous, apps)
+    tracked = ha_dns.tracked() if public_dns and not dry_run else []
+    manifests_before = previous_manifests(workers) if not dry_run else {}
+    recorded = {app['environment_id'] for doc in manifests_before.values() for app in doc['applications']}
+    if not dry_run:
+        recorded.update(item['environment'] for item in tracked)
+    orphaned = deleted_environments(previous, apps, recorded=recorded)
     report = {'schema': 1, 'updated': int(time.time()), 'workers': len(workers),
               'applications': decisions, 'cloud_https_ready': False,
               'capacity': capacity, 'deleted_environments': orphaned}
     if dry_run:
         return report
+    # Persist the retry list before altering GCS or the URL map. Old reports
+    # lost it whenever a DNS delay caused an early return.
+    if orphaned:
+        report['pending_deletions'] = orphaned
+        _atomic_report(report)
+        try:
+            withdraw_deleted(orphaned, manifests_before, tracked)
+        except (RuntimeError, OSError, ValueError):
+            report['cleanup_error'] = True
+        else:
+            report.pop('pending_deletions', None)
+    # Do not replace or unroute a currently public worker release before DNS
+    # returns to the healthy primary. Retain the old manifests during its TTL.
+    by_environment = {decision['environment']: decision for decision in decisions}
+    cutovers = {}
+    for saved in tracked:
+        if saved['environment'] in orphaned:
+            # Deletion is not a failback: the primary container is already gone.
+            # No DNS probe or Cloudflare write should hold the other apps hostage.
+            continue
+        decision = by_environment.get(saved['environment'], {})
+        expected = sorted(w['name'] for w in decision.get('workers', ()))
+        if (decision.get('ha') is True and decision.get('run_id') == saved['run_id']
+                and saved['host'] in decision.get('hosts', ()) and expected == saved['workers']
+                and not saved.get('restored_at')):
+            continue
+        if os.path.lexists(STATE / saved['environment'] / 'preview-access.json'):
+            continue
+        result = ha_dns.transition(saved['host'], saved['environment'], promote=False)
+        if result != 'PRIMARY':
+            cutovers[saved['host']] = result
+    if cutovers:
+        # Do not disturb healthy existing workloads while preserving DNS caches.
+        report['dns_fallback'] = cutovers
+        for decision in decisions:
+            if decision['ha']:
+                decision['status'] = 'WAITING_PRIMARY_DNS'
+        _atomic_report(report)
+        _write_public_metrics(report)
+        return report
+    if not workers:
+        _atomic_report(report)
+        _write_public_metrics(report)
+        raise DeliveryError('No healthy MIG workers')
     if capacity['target'] != autoscaler_min:
         try:
             apply_capacity_floor(capacity, autoscaler_min)
@@ -570,42 +714,57 @@ def reconcile(*, dry_run=False):
             # Never sacrifice healthy existing allocations on autoscaler errors.
             capacity['status'] = 'CAPACITY_SCALE_ERROR'
             report['capacity_error'] = True
+    if report.get('cleanup_error'):
+        _atomic_report(report)
+        _write_public_metrics(report)
+        return report
     # GCS desired-state must be committed before creating app-specific health checks.
     for worker in workers:
         desired = {'schema': 1, 'instance': worker['name'], 'zone': worker['zone'],
                    'applications': manifests[worker['name']]}
         gcs_put('desired/' + worker['name'] + '.json', desired)
-    # A project removed in AUTOKOM must stop being routed by the cloud LB.
-    # Workers remove its containers when the empty manifest is reconciled.
-    if orphaned:
-        try:
-            unroute_deleted(orphaned)
-        except (DeliveryError, OSError, ValueError):
-            report['cleanup_error'] = True
-            report['pending_deletions'] = orphaned
     for app in apps:
         decision = next((d for d in decisions if d['environment'] == app['environment_id']), None)
         if not decision or decision['status'] != 'ASSIGNED':
             continue
         try:
             backend, group = ensure_backend(app, decision['workers'])
-            healthy = backend_healthy(app, group)
+            healthy = backend_healthy(app, group, expected=decision['workers'])
             required = 2 if app['ha'] else 1
             decision['healthy_replicas'] = healthy
             if healthy < required:
                 decision['status'] = 'WAITING_FOR_HEALTH'
+                for host in app['hosts']:
+                    if public_dns and ha_dns.marker(host):
+                        ha_dns.transition(host, app['environment_id'], promote=False)
                 continue
             route_host(app, backend)
             decision['status'] = 'HTTP_LB_READY_NOT_HTTPS'
+            if app['ha'] and public_dns:
+                names = sorted(w['name'] for w in decision['workers'])
+                outcomes = {host: ha_dns.transition(host, app['environment_id'], app['run_id'],
+                                                    promote=True, workers=names) for host in app['hosts']}
+                decision['https_by_host'] = outcomes
+                for host, value in outcomes.items():
+                    if value in ('HTTPS_NOT_READY', 'HTTPS_PROBE_OR_DNS_UNAVAILABLE') and ha_dns.marker(host):
+                        ha_dns.transition(host, app['environment_id'], promote=False)
+                relevant = [value for value in outcomes.values() if value != 'DNS_NOT_ELIGIBLE']
+                if relevant and all(value == 'PUBLIC_HTTPS_ACTIVE' for value in relevant):
+                    decision['status'] = 'PUBLIC_HTTPS_ACTIVE'
+                elif any(value == 'DNS_PROPAGATING' for value in outcomes.values()):
+                    decision['status'] = 'PUBLIC_DNS_PROPAGATING'
         except (DeliveryError, OSError, ValueError) as exc:
             decision['status'] = 'RECONCILE_ERROR_' + type(exc).__name__
+    report['cloud_https_ready'] = any(d.get('status') == 'PUBLIC_HTTPS_ACTIVE' for d in decisions)
+    report['public_routing_verified'] = report['cloud_https_ready']
     _atomic_report(report)
     _write_public_metrics(report)
     return report
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='AUTOKOM HA app delivery controller (no DNS or TLS cutover)')
+    parser = argparse.ArgumentParser(description='AUTOKOM HA app delivery controller (verified per-app DNS cutover)')
+    parser.add_argument('--public-dns', action='store_true', help='Manage verified HA domains on the reserved GCP listener')
     parser.add_argument('--check', action='store_true', help='No state or Compute mutations')
     args = parser.parse_args(argv)
     if not ha_feature_enabled():
@@ -617,9 +776,9 @@ def main(argv=None):
     try:
         with open(LOCK, 'a+') as file:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            doc = reconcile(dry_run=args.check)
+            doc = reconcile(dry_run=args.check, public_dns=args.public_dns)
         print(json.dumps(doc, indent=2, ensure_ascii=False))
-        return 0 if not doc.get('capacity_error') and not doc.get('cleanup_error') and all(item['status'] in ('HTTP_LB_READY_NOT_HTTPS', 'WAITING_FOR_HEALTH', 'ASSIGNED', 'SCALING_UP', 'WAITING_WORKER_UPGRADE', 'INSUFFICIENT_CAPACITY', 'CAPACITY_LIMIT') for item in doc['applications']) else 3
+        return 0 if not doc.get('capacity_error') and not doc.get('cleanup_error') and all(item['status'] in ('HTTP_LB_READY_NOT_HTTPS', 'PUBLIC_HTTPS_ACTIVE', 'PUBLIC_DNS_PROPAGATING', 'WAITING_PRIMARY_DNS', 'WAITING_FOR_HEALTH', 'ASSIGNED', 'SCALING_UP', 'WAITING_WORKER_UPGRADE', 'INSUFFICIENT_CAPACITY', 'CAPACITY_LIMIT') for item in doc['applications']) else 3
     except BlockingIOError:
         print('AUTOKOM_HA_CONTROLLER_BUSY')
         return 0

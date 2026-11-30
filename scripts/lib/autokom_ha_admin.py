@@ -44,6 +44,16 @@ def _report(*, metrics: bool = False, details: bool = True) -> dict:
                           pf.DEFAULT_LB_MAP, pf.DEFAULT_FORWARD_RULE, metrics)
     if details:
         report = extra.enrich(report, cpu_and_network=metrics)
+        from autokom_ha_apps import _read_delivery
+        import time
+        delivery, _ = _read_delivery()
+        timestamp = (delivery or {}).get('updated')
+        if (type(timestamp) is int and 0 <= time.time() - timestamp <= 330
+                and delivery.get('public_routing_verified') is True
+                and any(row.get('status') == 'PUBLIC_HTTPS_ACTIVE' and row.get('ha') is True
+                        for row in delivery['applications'] if isinstance(row, dict))):
+            report['issues'] = [issue for issue in report['issues'] if not issue.startswith('Delivery GCP')]
+            report['can_host_customer_applications'] = not report['issues']
     return report
 
 def _n(value, width=16):
@@ -201,6 +211,7 @@ def cmd_doctor(args):
     return 2 if critical else 0
 
 def cmd_delivery(args):
+<<<<<<< HEAD
     """Explicit installation / read-only status of cloud HTTP staging controller."""
     if not ha_feature_enabled() and not args.status:
         if args.apply:
@@ -210,6 +221,9 @@ def cmd_delivery(args):
     if args.status and not ha_feature_enabled():
         print('AUTOKOM HA suspendue : rapport de livraison historique conservé, aucun contrôleur actif.')
         return 0
+=======
+    """Explicit installation / read-only status of the GCP delivery timer."""
+>>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
     if args.status:
         file = Path('/var/lib/autokom/ha/delivery-status.json')
         if file.is_symlink() or not file.is_file():
@@ -223,6 +237,10 @@ def cmd_delivery(args):
             print(str(app.get('environment')) + ' · ' + str(app.get('status')) +
                   ' · replicas=' + str(app.get('healthy_replicas', 'indisponible')) +
                   ' · HA=' + str(app.get('ha')))
+            for host, status in (app.get('https_by_host') or {}).items():
+                print('  ' + str(host) + ' · ' + str(status))
+        for host, status in (report.get('dns_fallback') or {}).items():
+            print('Retour DNS : ' + str(host) + ' · ' + str(status))
         capacity = report.get('capacity') if isinstance(report.get('capacity'), dict) else {}
         if capacity:
             print('Capacite du MIG : besoin=' + str(capacity.get('required')) +
@@ -232,7 +250,7 @@ def cmd_delivery(args):
             print('ATTENTION : nettoyage des anciennes routes LB a reessayer')
         if report.get('capacity_error'):
             print('ATTENTION : demande de capacite GCP refusee; voir IAM/autoscaler')
-        print('HTTPS et DNS clients : non basculés (serveur principal préservé)')
+        print('HTTPS public vérifié : ' + ('oui pour au moins une application HA' if report.get('cloud_https_ready') is True else 'non'))
         return 0
     _use_gce_identity()
     report = _report(details=False)
@@ -275,8 +293,9 @@ def cmd_delivery(args):
             raise HaError('Commande systemd échouée : ' + argv[-1])
     checked('systemctl', 'daemon-reload')
     checked('systemctl', 'enable', '--now', 'autokom-ha-delivery.timer')
+    checked('systemctl', 'start', '--no-block', 'autokom-ha-delivery.service')
     print('Service de reconciliation cloud activé (timer 90 s).')
-    print('Aucun DNS ni certificat HTTPS des applications modifié.')
+    print('Bascule automatique réservée aux applications HA éligibles, avec TLS et réplicas vérifiés.')
     print('Etat : autokom iac ha delivery --status')
     return 0
 
@@ -382,7 +401,7 @@ def main(argv=None):
     mode.add_argument('--check', action='store_true', help='Prévol sans modification')
     mode.add_argument('--apply', action='store_true', help='Activer le contrôleur systemd (root)')
     mode.add_argument('--status', action='store_true', help='Rapport de réconciliation et santé applicative')
-    upgrade = commands.add_parser('upgrade', help='Mettre a niveau les workers MIG 2 vCPU / 4 Go / 100 Go')
+    upgrade = commands.add_parser('upgrade', help='Mettre a niveau les workers MIG 2 vCPU / 4 Go / 70 Go')
     upgr_mode = upgrade.add_mutually_exclusive_group(required=True)
     upgr_mode.add_argument('--check', action='store_true', help='Plan Terraform sans changement')
     upgr_mode.add_argument('--apply', action='store_true', help='Upgrade progressif confirme')
@@ -394,6 +413,7 @@ def main(argv=None):
     apps.add_argument('--diagnose', action='store_true',
                       help='Analyser les publications locales exclues du delivery GCP (sudo)')
     apps.add_argument('--worker', default=None, help='Limiter la vue à un worker du MIG')
+<<<<<<< HEAD
     suspend = commands.add_parser('suspend', help='Désactiver temporairement la HA sans supprimer ses configurations')
     suspend_mode = suspend.add_mutually_exclusive_group(required=True)
     suspend_mode.add_argument('--check', action='store_true', help='Afficher le mode et les services HA')
@@ -404,6 +424,21 @@ def main(argv=None):
     teardown_mode.add_argument('--apply', action='store_true', help='Supprimer les ressources HA après confirmation')
     teardown.add_argument('--domains-on-main', action='store_true',
                           help='Confirmer que les domaines applicatifs pointent déjà vers le serveur principal')
+=======
+    app = commands.add_parser('app', help='Trafic et journaux HTTP d’un domaine sur ses réplicas GCP')
+    app.add_argument('hostname')
+    app_commands = app.add_subparsers(dest='app_action', required=True)
+    follow = app_commands.add_parser('follow', help='Répartition par worker en temps réel')
+    follow.add_argument('--seconds', type=int, default=300, help='Durée maximale, de 1 à 900 secondes')
+    follow.add_argument('--requests', action='store_true', help='Mode défilant avec une ligne par requête')
+    follow.add_argument('--plain', action='store_true', help='Mode défilant sans séquences de terminal')
+    follow.add_argument('--tag', help='Isoler un benchmark marqué akbench-…')
+    access = app_commands.add_parser('logs', help='Historique des requêtes HTTP enregistrées par les workers')
+    retained = access.add_mutually_exclusive_group()
+    retained.add_argument('--lines', type=int, default=200, help='Nombre de lignes par worker, de 1 à 5000')
+    retained.add_argument('--all', action='store_true', help='Journaux courants et rotations encore présentes')
+    access.add_argument('--tag', help='Filtrer les lignes retenues par marqueur de benchmark')
+>>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
     args = p.parse_args(argv)
     if args.action == 'list':
         return cmd_list(args)
@@ -429,10 +464,16 @@ def main(argv=None):
         return upgrade_run(apply=args.apply)
     if args.action == 'apps':
         return cmd_apps(args)
+<<<<<<< HEAD
     if args.action == 'suspend':
         return cmd_suspend(args)
     if args.action == 'teardown':
         return cmd_teardown(args)
+=======
+    if args.action == 'app':
+        from autokom_ha_traffic import run
+        return run(args)
+>>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
     return 2
 
 if __name__ == '__main__':

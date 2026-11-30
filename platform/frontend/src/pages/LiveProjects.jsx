@@ -1,3 +1,4 @@
+import { githubRepositoryUrl, securityWarning } from '../services/securityPresentation.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ChevronDown, Clock3, FolderKanban, GitBranch, LoaderCircle, Plus, Rocket, Search, Settings2, Workflow } from 'lucide-react'
 import { projectsApi } from '../services/projectsApi.js'
@@ -54,17 +55,20 @@ export default function LiveProjects({ navigate, projectId = null }) {
   useEffect(() => {
     if (!projectId || !detail?.environment?.id) return
     let alive = true
+    let pending = false
     const refresh = () => {
+      if (pending || document.hidden) return
+      pending = true
       // Recharger également les publications terminées : un autre onglet ou un
       // webhook GitHub peuvent créer un groupe pendant que cette page est ouverte.
       stackApi.history(projectId, 1, 10).then(next => {
         if (alive) setDetail(previous => previous ? {...previous, runs:next?.runs || [], runCount: next?.count ?? previous.runCount} : previous)
-      }).catch(() => {})
+      }).catch(() => {}).finally(() => { pending = false })
     }
-    const timer = window.setInterval(refresh, detail.runs.some(run => isPublishing(run.status)) ? 10000 : 20000)
+    const timer = window.setInterval(refresh, 5000)
     window.addEventListener('focus', refresh)
     return () => { alive = false; window.clearInterval(timer); window.removeEventListener('focus', refresh) }
-  }, [projectId, detail?.environment?.id, detail?.runs?.map(run => run.status).join('|')])
+  }, [projectId, detail?.environment?.id])
 
   // Re-read the authoritative HTTPS state while an old deployed site's DNS
   // is being reconciled. Refreshing does not launch Jenkins or change domains.
@@ -122,10 +126,12 @@ export default function LiveProjects({ navigate, projectId = null }) {
     const active = latest.find(run => isPublishing(run.status))
     const [statusText, statusTone] = publicationLabel(latest[0]?.status)
     const ready = canPublish(detail)
+    const repositoryUrl = githubRepositoryUrl(project.repository_name)
     return <>
       <div className="ak-back-line"><button type="button" className="button-quiet" onClick={() => navigate('/projects')}><ArrowLeft size={17}/> Mes projets</button></div>
       <section className="page-hero ak-workspace-hero"><div><h1>{project.name}</h1><p>{project.repository_name} · {cfg?.branch || project.default_branch}</p></div>
         <div className="ak-project-hero-actions">
+          {repositoryUrl && <a href={repositoryUrl} className="button-outline" target="_blank" rel="noopener noreferrer"><GitBranch size={16}/> Voir le dépôt GitHub</a>}
           <span className={`ak-publication-pill state-${latest.length ? statusTone : 'muted'}`} role="status">{latest.length ? statusText : 'Non publié'}</span>
           <button type="button" className="ak-project-settings-icon" onClick={() => navigate(`/projects/${project.id}/settings`)} title="Paramètres du projet" aria-label="Paramètres du projet"><Settings2 size={18}/></button>
           {active ? <button type="button" className="button-primary" onClick={() => navigate(publicationPath(project.id, active))}><Clock3 size={17}/> Suivre la publication</button> : <button type="button" className="button-primary" disabled={busy || (!ready && !stackEnabled)} onClick={publishNow}>{busy ? <LoaderCircle size={17} className="ak-spin"/> : <Rocket size={17}/>} {busy ? 'Préparation…' : 'Déployer maintenant'}</button>}
@@ -133,6 +139,8 @@ export default function LiveProjects({ navigate, projectId = null }) {
       </section>
       {launchError && <p className="feedback error" role="alert">{launchError}</p>}
       <ProjectPublicSite site={project.public_site} onManage={() => navigate(`/sites/${project.id}`)}/>
+      {project.public_site?.current_stack_run_id && <p className="ak-deployment-hint">Version groupée actuellement en ligne · {String(project.public_site.current_stack_run_id).slice(0,8)} <button type="button" className="button-outline" onClick={() => navigate(publicationPath(project.id,{id:project.public_site.current_stack_run_id,kind:'stack'}))}>Voir la version</button></p>}
+      {project.public_site?.current_run_id && !project.has_service_stack && <p className="ak-deployment-hint">Version actuellement en ligne · {String(project.public_site.current_run_id).slice(0,8)} <button type="button" className="button-outline" onClick={() => navigate(`/projects/${project.id}/deployments/${project.public_site.current_run_id}`)}>Voir la version</button></p>}
       {!cfg && <p className="ak-deployment-error">Configurez votre projet avant sa première publication.</p>}
       <section className="ak-workspace-sheet ak-project-runs-first" aria-labelledby="recent-deployments">
         <div className="ak-workspace-sheet-heading"><div><h2 id="recent-deployments">Publications récentes</h2><p className="ak-section-subtitle">Les dix dernières activités de votre application.</p></div><span className="ak-project-state">{detail.runCount ?? runs.length} au total</span></div>
@@ -142,8 +150,8 @@ export default function LiveProjects({ navigate, projectId = null }) {
           return <article className="ak-deployment-card" key={run.id}>
             <div className="ak-deployment-summary">
               <div className="ak-deployment-symbol"><Workflow size={19}/></div>
-              <div className="ak-deployment-summary-text"><strong>Publication du {formatDate(run.created_at)}</strong><small>{publicationKind(run)} · {run.trigger_type === 'GIT_PUSH' ? 'Mise à jour automatique' : 'Lancement manuel'} · Réf. {String(run.id).slice(0,8)}</small>{publicationServices(run) && <small className="ak-stack-run-services">{publicationServices(run)}</small>}</div>
-              <span className={`ak-publication-pill state-${tone}`}>{label}</span>
+              <div className="ak-deployment-summary-text"><strong>Publication du {formatDate(run.created_at)}</strong><small>{publicationKind(run)} · {run.trigger_type === 'ROLLBACK' ? 'Restauration' : run.trigger_type === 'GIT_PUSH' ? (run.trigger_origin === 'GITHUB_WEBHOOK' ? 'Push GitHub · webhook' : 'Mise à jour automatique') : 'Lancement manuel'} · Réf. {String(run.id).slice(0,8)}</small>{securityWarning(run) && <small className="ak-publication-pill state-waiting">{securityWarning(run)}</small>}{publicationServices(run) && <small className="ak-stack-run-services">{publicationServices(run)}</small>}</div>
+              <span className={`ak-publication-pill state-${tone}`}>{run.release_status === 'ACTIVE' ? 'Version en ligne' : label}</span>
               <button type="button" className="button-outline" onClick={() => navigate(publicationPath(project.id, run))}>Voir les détails <ArrowRight size={15}/></button>
             </div>
           </article>
@@ -155,6 +163,7 @@ export default function LiveProjects({ navigate, projectId = null }) {
         <dl className="ak-site-info-grid ak-workspace-details">
           <div><dt>Dépôt GitHub</dt><dd>{project.repository_name}</dd></div>
           <div><dt>Branche</dt><dd>{cfg?.branch || project.default_branch}</dd></div>
+          {!project.has_service_stack && <div><dt>Déploiement sur push</dt><dd>{cfg && !cfg.is_draft && cfg.auto_deploy ? `Activé · ${cfg.auto_deploy_branch || cfg.branch}` : 'Désactivé'}</dd></div>}
           <div><dt>Répertoire source</dt><dd>{cfg?.root_directory || 'Racine'}</dd></div>
           <div><dt>Environnement</dt><dd>{environment.name}</dd></div>
           <div><dt>Type de publication</dt><dd>{cfg?.mode === 'DEVSECOPS' ? 'Sécurité renforcée' : 'Standard'}</dd></div>

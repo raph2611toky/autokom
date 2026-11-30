@@ -5,7 +5,7 @@ export const publicationStatus = Object.freeze({
   PREPARING: ['Construction en cours', 'running'],
   ACTIVATING: ['Activation HTTPS', 'running'],
   PREPARED: ['Prêt à activer', 'success'],
-  SUCCEEDED: ['En ligne', 'success'],
+  SUCCEEDED: ['Réussi', 'success'],
   SUCCESS: ['Terminé', 'success'],
   FAILED: ['Échec', 'danger'],
   BLOCKED: ['Action requise', 'danger'],
@@ -14,14 +14,16 @@ export const publicationStatus = Object.freeze({
   PENDING: ['En attente', 'waiting'],
 })
 export const phaseTitles = Object.freeze({
+  dast: 'DAST · Contrôle dynamique HTTP',
   source: 'Récupération du projet',
   sast: 'Analyse du code',
+  deepsast: 'Analyse IA · DeepSAST',
   sca: 'Contrôles de sécurité',
   build: 'Préparation de l’application',
   release: 'Publication',
   health: 'Vérification du site',
 })
-export const phaseOrder = ['source','sast','sca','build','release','health']
+export const phaseOrder = ['source','sast','deepsast','sca','build','release','dast','health']
 export function publicationLabel(status) {
   return publicationStatus[String(status || '').toUpperCase()] || ['À vérifier', 'muted']
 }

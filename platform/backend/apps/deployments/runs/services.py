@@ -31,12 +31,18 @@ def get_final_config(env):
 
 
 def effective_replicas(env, plan, cfg=None):
+<<<<<<< HEAD
     # Temporary single-server mode: legacy configurations requesting HA remain
     # deployable locally instead of blocking an otherwise valid release.
     if not getattr(settings, 'AUTOKOM_HA_ENABLED', False):
         return 1
     if cfg is None or not getattr(cfg, 'high_availability_requested', False):
+=======
+    if getattr(env, 'wireguard_only', False) or cfg is None or not getattr(cfg, 'high_availability_requested', False):
+>>>>>>> e16d9bbdaf32b9e56ec9779d7da5cf29ce2c0b01
         return 1
+    if getattr(settings, 'AUTOKOM_PLATFORM_PREPROD', False):
+        raise DeploymentConflict('Le MIG de production ne peut pas être utilisé par cette instance de préproduction.')
     option = HighAvailabilityOption.objects.filter(environment=env).first()
     if (option is None or option.status != HighAvailabilityOption.Status.ACTIVE or
             (option.expires_at and option.expires_at <= timezone.now())):
@@ -62,6 +68,8 @@ def plan_deployment(env, *, verify_remote=False, user=None):
     issues = check_configuration(cfg)
     if issues:
         raise ValidationError(issues)
+    if getattr(settings, 'AUTOKOM_PLATFORM_PREPROD', False) and cfg.high_availability_requested:
+        raise DeploymentConflict('Haute disponibilité non raccordée sur cette instance de préproduction.')
     plan = check_entitlement(cfg)
     replicas = effective_replicas(env, plan, cfg)
     # Reject stale/unreadable secrets BEFORE queuing a build or contacting Jenkins.
@@ -115,11 +123,13 @@ def _create_run(env, cfg, resources, *, actor, trigger, sha, idem, event=None):
         commit_sha=sha, branch=cfg.branch, idempotency_key=idem,
         ci_provider='JENKINS', status=DeploymentRun.Status.QUEUED)
     stage_specs = [('source','Récupération du projet','git'), ('sast','Analyse du code','semgrep'),
+                   ('deepsast','Analyse IA DeepSAST','deepsast'),
                    ('sca','Vérification des dépendances','trivy'), ('build','Création de votre application','buildkit'),
                    ('release','Mise en ligne','docker'),
+                   ('dast','Contrôle dynamique HTTP','autokom-runtime'),
                    ('health','Vérification du site','nginx')]
     if cfg.mode == 'DEVOPS':
-        stage_specs = [st for st in stage_specs if st[0] not in ('sast', 'sca')]
+        stage_specs = [st for st in stage_specs if st[0] not in ('sast', 'deepsast', 'sca', 'dast')]
     PipelineStageRun.objects.bulk_create([
         PipelineStageRun(deployment=run, stage_key=k, name=n, position=i, tool_name=tool)
         for i, (k,n,tool) in enumerate(stage_specs, start=1)])
@@ -208,7 +218,9 @@ def queue_verified_push(event):
     )
     for project in projects:
         matched_projects += 1
-        for env in Environment.objects.filter(project=project, is_active=True):
+        for env in Environment.objects.select_for_update().filter(project=project, is_active=True).order_by('pk'):
+            if env.project.status != Project.Status.ACTIVE:
+                continue
             active_environments += 1
             cfg = DeploymentConfig.objects.filter(environment=env, is_draft=False).order_by('-version').first()
             if not cfg:
@@ -217,9 +229,11 @@ def queue_verified_push(event):
             # A two-service project uses a coordinated stack transaction. Do
             # not enqueue its frontend/backend as independent public releases.
             from apps.projects.configurations.models import ServiceStack
-            stack = ServiceStack.objects.filter(project=project, auto_deploy=True).first()
+            stack = ServiceStack.objects.filter(project=project).first()
             if stack and env.pk in (stack.frontend_environment_id, stack.backend_environment_id):
-                if cfg.branch == event.branch:
+                if not stack.auto_deploy:
+                    last_skip_reason = 'AUTO_DEPLOY_DISABLED'
+                elif cfg.branch == event.branch:
                     eligible += 1
                     deferred = True
                     last_skip_reason = 'STACK_AWAITING_RECONCILIATION'
@@ -227,14 +241,14 @@ def queue_verified_push(event):
             if not cfg.auto_deploy:
                 last_skip_reason = 'AUTO_DEPLOY_DISABLED'
                 continue
-            if (cfg.auto_deploy_branch or cfg.branch) != event.branch:
+            if cfg.branch != event.branch or (cfg.auto_deploy_branch or cfg.branch) != event.branch:
                 last_skip_reason = 'BRANCH_MISMATCH'
                 continue
             eligible += 1
             idem = f'push:{event.id}:{env.id}'
             if DeploymentRun.objects.filter(idempotency_key=idem).exists():
                 continue
-            latest = DeploymentRun.objects.filter(environment=env).order_by('-created_at').first()
+            latest = DeploymentRun.objects.filter(environment=env).exclude(trigger_type='ROLLBACK').order_by('-created_at').first()
             if latest and latest.commit_sha.lower() == event.commit_sha.lower():
                 # A manual/polled deployment may already have processed this
                 # exact revision; do not create a second publication.
@@ -275,6 +289,8 @@ def queue_verified_push(event):
 
 
 def request_ha(env, replicas):
+    if getattr(settings, 'AUTOKOM_PLATFORM_PREPROD', False):
+        raise DeploymentConflict('Le MIG de production ne peut pas être utilisé par cette instance de préproduction.')
     if replicas < 2 or replicas > 20:
         raise ValidationError({'replicas': 'Entre 2 et 20 réplicas.'})
     with transaction.atomic():

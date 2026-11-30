@@ -25,6 +25,10 @@ def _managed(name):
 def claim_domain(user,project_id,environment_id,hostname,domain_type):
     project,env=get_environment(user,project_id,environment_id,write=True)
     host=validate_hostname(hostname)
+    if (getattr(settings, 'AUTOKOM_PLATFORM_PREPROD', False) or env.kind == 'STAGING') and domain_type == Domain.Type.CUSTOM:
+        raise ValidationError({'hostname': 'Seuls les domaines gérés sont disponibles.'})
+    if env.kind == 'STAGING' and domain_type == Domain.Type.SUBDOMAIN:
+        raise ValidationError({'hostname': 'Le domaine de préproduction est réservé automatiquement.'})
     if domain_type not in (Domain.Type.SUBDOMAIN,Domain.Type.CUSTOM):
         raise ValidationError({'domain_type':'SUBDOMAIN ou CUSTOM attendu.'})
     if (domain_type==Domain.Type.SUBDOMAIN)!=_managed(host):
@@ -33,15 +37,17 @@ def claim_domain(user,project_id,environment_id,hostname,domain_type):
         suffix = settings.AUTOKOM_MANAGED_DOMAIN_SUFFIX.lower().strip('.')
         if host.count('.') != suffix.count('.') + 1:
             raise ValidationError({'hostname': 'Saisissez un seul préfixe avant auto.ikom.mg.'})
-    if host in ('backend.auto.ik0m.tech','auto.ik0m.tech','backend.auto.ikom.mg','auto.ikom.mg','ikom.mg','www.ikom.mg'):
+    if host == 'pre.' + settings.AUTOKOM_MANAGED_DOMAIN_SUFFIX or host in ('backend.auto.ik0m.tech','auto.ik0m.tech','backend.auto.ikom.mg','auto.ikom.mg','ikom.mg','www.ikom.mg'):
         raise ValidationError({'hostname':'Nom de domaine réservé au service IKOM.'})
     with transaction.atomic():
         # Serialize all managed-host reservations for this project, across
         # environments. The user must rename the existing host, not reserve
         # another AUTOKOM hostname for the same project.
         from apps.projects.project.models import Project
+        project = Project.objects.select_for_update().get(pk=project.pk)
+        if project.status == Project.Status.DELETED:
+            raise ValidationError({'hostname': 'Ce projet a été supprimé.'})
         if domain_type == Domain.Type.SUBDOMAIN:
-            Project.objects.select_for_update().get(pk=project.pk)
             if Domain.objects.filter(environment=env, domain_type=Domain.Type.SUBDOMAIN).exists():
                 raise ValidationError({'hostname':
                     'Ce service possède déjà un sous-domaine AUTOKOM. Utilisez Modifier sur ce domaine.'})
@@ -73,6 +79,8 @@ def domain_summary(domain,*,include_challenge=False):
              'is_primary':domain.is_primary, 'is_disabled':domain.is_disabled,
              'activation_error_code': domain.activation_error_code,
              'url':('https://' + domain.hostname if domain.status==Domain.Status.ACTIVE and domain.tls_status=='ACTIVE' else None)}
+    if domain.environment.wireguard_only:
+        payload.update({'wireguard_only': True, 'vpn_url': payload['url'], 'url': None})
     if include_challenge and domain.domain_type==Domain.Type.CUSTOM:
         payload['verification']={'type':'TXT','hostname':'_autokom-challenge.'+domain.hostname,
                                  'value':'autokom-verification='+_challenge(domain),
@@ -82,8 +90,13 @@ def domain_summary(domain,*,include_challenge=False):
     return payload
 
 
+@transaction.atomic
 def verify_and_activate(user,project_id,environment_id,domain_id):
-    _,env=get_environment(user,project_id,environment_id,write=True)
+    project,env=get_environment(user,project_id,environment_id,write=True)
+    from apps.projects.project.models import Project
+    project = Project.objects.select_for_update().get(pk=project.pk)
+    if project.status == Project.Status.DELETED:
+        raise ValidationError({'hostname': 'Ce projet a été supprimé.'})
     domain=Domain.objects.filter(environment=env,id=domain_id).first()
     if not domain:raise ValidationError({'domain':'Domaine absent ou accès refusé.'})
     token=_challenge(domain)
@@ -96,11 +109,15 @@ def verify_and_activate(user,project_id,environment_id,domain_id):
     if not hmac.compare_digest(expected_hash,domain.verification_token_hash):
         raise PermissionDenied('Preuve DNS invalide ou clé serveur modifiée.')
     managed=domain.domain_type==Domain.Type.SUBDOMAIN
-    if managed:
+    private = getattr(env, 'wireguard_only', False)
+    if private and not managed:
+        raise ValidationError({'domain': 'Un domaine WireGuard doit être géré par AUTOKOM.'})
+    if managed and not private:
         # Refuse to overwrite another Cloudflare A record or activate before delegation.
         request_control('domain.dns.create',{'hostname':domain.hostname},timeout=22)
-    request_control('domain.verify',{'hostname':domain.hostname,
-                   'managed':managed,'token':token},timeout=20)
+    if not private:
+        request_control('domain.verify',{'hostname':domain.hostname,
+                       'managed':managed,'token':token},timeout=20)
     domain.verified_at=timezone.now()
     domain.status=Domain.Status.VERIFYING
     domain.save(update_fields=['verified_at','status'])
@@ -110,7 +127,8 @@ def verify_and_activate(user,project_id,environment_id,domain_id):
     runtime=request_control('runtime.status',{'environment_id':str(env.id)},timeout=12).get('runtime')
     if runtime:
         request_control('domain.activate',{'hostname':domain.hostname,
-                        'environment_id':str(env.id),'managed':managed,'token':token},timeout=720)
+                        'environment_id':str(env.id),'managed':managed,'token':token,
+                        **({'wireguard_only': True} if private else {})},timeout=720)
         domain.status=Domain.Status.ACTIVE
         domain.tls_status='ACTIVE'
         if not Domain.objects.filter(environment=env, is_primary=True).exclude(pk=domain.pk).exists():
@@ -137,22 +155,16 @@ def activate_managed_domains_for_release(environment):
             domain.save(update_fields=['verification_token_hash'])
         if not hmac.compare_digest(domain.verification_token_hash or '', hashlib.sha256(token.encode()).hexdigest()):
             raise ValidationError({'domain':'Empreinte de propriété AUTOKOM non conforme.'})
-        request_control('domain.dns.create', {'hostname':domain.hostname}, timeout=22)
-        # DNS propagation is eventually consistent: retry verification, never bypass it.
-        import time
-        from apps.deployments.runs.autokom_socket import AutokomControlUnavailable
-        for attempt in range(4):
-            try:
-                request_control('domain.verify', {'hostname':domain.hostname, 'managed':True, 'token':token}, timeout=20)
-                break
-            except AutokomControlUnavailable:
-                if attempt == 3:
-                    raise
-                time.sleep(5 * (attempt + 1))
-        request_control('domain.activate', {
-            'hostname':domain.hostname, 'environment_id':str(environment.id),
-            'managed':True, 'token':token,
-        }, timeout=720)
+        private = getattr(environment, 'wireguard_only', False)
+        if private:
+            # The privileged broker still verifies the installed policy,
+            # public ingress denial, split DNS and the DNS-01 certificate.
+            request_control('domain.activate', {
+                'hostname': domain.hostname, 'environment_id': str(environment.id),
+                'managed': True, 'wireguard_only': True, 'wait_preview_provision': True, 'token': token,
+            }, timeout=1200)
+        else:
+            _activate_public_managed_domain(environment, domain, token)
         domain.verified_at=timezone.now()
         domain.status=Domain.Status.ACTIVE
         domain.tls_status='ACTIVE'
@@ -160,6 +172,25 @@ def activate_managed_domains_for_release(environment):
             domain.is_primary=True
         domain.activation_error_code=''
         domain.save(update_fields=['verified_at','status','tls_status','is_primary','activation_error_code'])
+
+
+def _activate_public_managed_domain(environment, domain, token):
+    request_control('domain.dns.create', {'hostname':domain.hostname}, timeout=22)
+    # DNS propagation is eventually consistent: retry verification, never bypass it.
+    import time
+    from apps.deployments.runs.autokom_socket import AutokomControlUnavailable
+    for attempt in range(4):
+        try:
+            request_control('domain.verify', {'hostname':domain.hostname, 'managed':True, 'token':token}, timeout=20)
+            break
+        except AutokomControlUnavailable:
+            if attempt == 3:
+                raise
+            time.sleep(5 * (attempt + 1))
+    request_control('domain.activate', {
+        'hostname':domain.hostname, 'environment_id':str(environment.id),
+        'managed':True, 'token':token,
+    }, timeout=720)
 
 
 def choose_primary_domain(user, project_id, environment_id, domain_id):
@@ -328,7 +359,7 @@ def _validate_managed_rename_host(hostname):
     suffix = settings.AUTOKOM_MANAGED_DOMAIN_SUFFIX.lower().strip('.')
     if (not _managed(host) or host.count('.') != suffix.count('.') + 1):
         raise ValidationError({'hostname': 'Seul le préfixe avant auto.ikom.mg peut être modifié.'})
-    if host in ('backend.auto.ikom.mg', 'auto.ikom.mg'):
+    if host in ('backend.auto.ikom.mg', 'auto.ikom.mg', 'pre.' + suffix):
         raise ValidationError({'hostname': 'Nom réservé au service IKOM.'})
     return host
 
@@ -346,6 +377,8 @@ def rename_pending_managed_domain(user, project_id, environment_id, domain_id, h
     with transaction.atomic():
         from apps.projects.project.models import Project
         Project.objects.select_for_update().get(pk=project.pk)
+        if getattr(env, 'wireguard_only', False):
+            raise ValidationError({'domain': 'Désactivez le mode WireGuard avant de renommer le domaine.'})
         _reject_domain_mutation_during_deployment(env)
         domain = Domain.objects.select_for_update().filter(environment=env, pk=domain_id).first()
         if domain is None or domain.domain_type != Domain.Type.SUBDOMAIN:

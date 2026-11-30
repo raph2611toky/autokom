@@ -16,9 +16,33 @@ const uuid = value => {
   if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new TypeError('UUID invalide.')
   return value
 }
+const previewPath = (projectId, envId) => `/projects/${uuid(projectId)}/environments/${uuid(envId)}/preview-access/`
+const previewRetryCodes = new Set([
+  'AUTOKOM_PREVIEW_PROVISION_PENDING', 'AUTOKOM_PREVIEW_HA_BUSY', 'AUTOKOM_PREVIEW_PEER_BUSY',
+  'AUTOKOM_PREVIEW_PUBLIC_DNS_PENDING', 'AUTOKOM_PREVIEW_CLOUD_RETRY',
+])
+
+export async function retryPreviewVisibility(task, { onProgress = () => {},
+    delay = ms => new Promise(resolve => setTimeout(resolve, ms)), maxAttempts = 100 } = {}) {
+  const deadline = Date.now() + 9 * 60 * 1000
+  for (let attempt = 1; ; attempt++) {
+    try { return await task() }
+    catch (err) {
+      const seconds = Number(err?.errors?.retry_after)
+      if (err?.status !== 503 || !previewRetryCodes.has(err?.errors?.code) ||
+          !Number.isInteger(seconds) || seconds < 1 || seconds > 15 ||
+          attempt >= maxAttempts || Date.now() + seconds * 1000 > deadline) throw err
+      onProgress(err.message)
+      await delay(seconds * 1000)
+    }
+  }
+}
+
 export const projectsApi = Object.freeze({
   list: (pageNumber = 1) => api.get(`/projects/?page=${page(pageNumber)}&page_size=50`),
   organizations: () => api.get('/projects/organizations/'),
+  previewProjectName: (organizationId, name, signal) => api.post('/projects/name-preview/',
+    { organization_id: uuid(organizationId), name }, { signal }),
   create: values => api.post('/projects/create/', values),
   detail: projectId => api.get(`/projects/${uuid(projectId)}/`),
   update: (projectId, values) => api.patch(`/projects/${uuid(projectId)}/update/`, values),
@@ -27,6 +51,11 @@ export const projectsApi = Object.freeze({
   deleteProject: (projectId, confirmName) => api.post(`/projects/${uuid(projectId)}/delete/`, {confirm_name:confirmName}),
   environments: projectId => api.get(`/projects/${uuid(projectId)}/environments/`),
   createEnvironment: (projectId, values) => api.post(`/projects/${uuid(projectId)}/environments/create/`, values),
+  previewAccess: (projectId, envId) => api.get(previewPath(projectId, envId)),
+  setPreviewAccess: (projectId, envId, privateAccess, options) => retryPreviewVisibility(
+    () => api.patch(previewPath(projectId, envId), {private: privateAccess}), options),
+  issuePreviewAccess: (projectId, envId) => api.post(previewPath(projectId, envId) + 'credentials/', {}, {download: true}),
+  revokePreviewAccess: (projectId, envId) => api.delete(previewPath(projectId, envId) + 'credentials/'),
   variables: (projectId, envId) => api.get(`/projects/${uuid(projectId)}/environments/${uuid(envId)}/variables/`),
   createVariable: (projectId, envId, values) => api.post(`/projects/${uuid(projectId)}/environments/${uuid(envId)}/variables/create/`, values),
   updateVariable: (projectId, envId, id, values) => api.patch(`/projects/${uuid(projectId)}/environments/${uuid(envId)}/variables/${uuid(id)}/update/`, values),
