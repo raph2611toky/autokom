@@ -435,6 +435,11 @@ def _release_docker_and_proxy(run, *, stack=None, stack_role=None, restore=None)
         'memory_mb':int(resource['memory_mb']),'storage_mb':int(resource['storage_mb']),
         'internal_port':int(cfg['port']),'healthcheck':cfg['healthcheck'],
         'replicas':1,'variables':manifest['variables'],
+        # Only server-side processes need direct external access. Static sites
+        # keep their isolated bridge; browsers access public HTTPS themselves.
+        'external_network_requested': bool(cfg.get('profile') == 'next_server' or
+            cfg.get('runtime') in ('PYTHON', 'JAVA', 'PHP', 'NODE') and
+            cfg.get('profile') not in ('vite','npm_static','next_export','html')),
         # Declarative cloud migration: STANDARD is one GCP worker by default;
         # HA is explicitly requested and requires its active paid entitlement.
         # Neither choice changes the validated local release transaction.

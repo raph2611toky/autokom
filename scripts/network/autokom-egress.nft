@@ -1,0 +1,30 @@
+# Independent table: never flush host, Docker, UFW or WireGuard rules.
+# The dedicated bridge prefix is reserved to AUTOKOM egress networks.
+table inet autokom_egress
+delete table inet autokom_egress
+table inet autokom_egress {
+    set nonpublic4 {
+        type ipv4_addr; flags interval;
+        elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+          169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24,
+          192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15,
+          198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 }
+    }
+    chain host_guard {
+        type filter hook input priority -10; policy accept;
+        iifname "ake-*" drop
+    }
+    chain forward_guard {
+        type filter hook forward priority -10; policy accept;
+        # After prerouting DNAT: also blocks redirected private targets.
+        iifname "ake-*" meta nfproto ipv6 drop
+        iifname "ake-*" ip daddr @nonpublic4 drop
+        iifname "ake-*" oifname "ake-*" drop
+        iifname "ake-*" ct state invalid drop
+        iifname "ake-*" meta l4proto tcp accept
+        iifname "ake-*" udp dport 53 accept
+        iifname "ake-*" drop
+        oifname "ake-*" ct state established,related accept
+        oifname "ake-*" drop
+    }
+}

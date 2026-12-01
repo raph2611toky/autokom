@@ -4,7 +4,8 @@ import { ArrowLeft, ArrowRight, GitBranch, FolderGit2, Globe, Info, LoaderCircle
 import { getRemoteProjectDetail, errorText } from '../services/projectWorkflow.js'
 import { gitApi } from '../services/projectsApi.js'
 import { stackApi } from '../services/stackApi.js'
-import { detectSource, frontendProfile, availableFrontendProfiles, BACKEND_PROFILES } from '../services/sourceAnalysis.js'
+import { detectSource } from '../services/sourceAnalysis.js'
+import { stackProfileChoices, reconcileStackProfile } from '../services/stackProfileSelection.js'
 import { billingApi } from '../services/billingApi.js'
 import { parseStackEnv, stackEnvPayload, frontendEnvName, sensitiveEnvName, existingFrontendStackDefaults, existingServiceKind, stackOutputDirectory } from '../services/stackEnv.js'
 import { stackHosts, frontendApiVariable, withoutManagedFields, MANAGED_BACKEND_ENV, MANAGED_FRONTEND_API, validFrontendApiKey, validBackendOriginKey, serverFrontendProfile, validApiPath } from '../services/stackDomains.js'
@@ -24,7 +25,8 @@ function validPath(value) { return typeof value === 'string' && value.length <= 
 function normalizeFolder(value) { return value.replace(/^\.\//,'').replace(/\/$/,'') }
 function configLabel(profile) { return PROFILES.frontend.concat(PROFILES.backend).find(item => item[0] === profile)?.[1] || profile || 'Détection en attente' }
 
-function Variables({kind, profile, rows, onChange, managed, onManagedKeyChange}) {
+function Variables({kind, profile, rows, onChange, managed, onManagedKeyChange, secretNames = []}) {
+  const runtimeSecrets = kind === 'backend' || serverFrontendProfile(profile)
   const inputRef = useRef(null)
   const [error,setError] = useState('')
   async function upload(event) {
@@ -51,22 +53,23 @@ function Variables({kind, profile, rows, onChange, managed, onManagedKeyChange})
     <div className="ak-stack-inline"><h3>Variables {kind === 'frontend' ? (serverFrontendProfile(profile) ? 'frontend (exécution)' : 'frontend publiques') : 'backend'}</h3>
       <input type="file" ref={inputRef} accept=".env,.txt,text/plain" hidden onChange={upload}/>
       <button type="button" className="button-outline" onClick={() => inputRef.current?.click()}><FileUp size={15}/> Importer .env</button>
-      <button type="button" className="button-outline" onClick={() => onChange([...rows,{key:'',value:'',secret:kind === 'backend'}])}><Plus size={15}/> Ajouter</button>
+      <button type="button" className="button-outline" onClick={() => onChange([...rows,{key:'',value:'',secret:runtimeSecrets}])}><Plus size={15}/> Ajouter</button>
     </div>
-    {kind === 'frontend' && <p className="ak-stack-subtle"><Info size={14}/> {serverFrontendProfile(profile) ? 'Variables non sensibles injectées au démarrage. Les appels serveur utilisent le réseau Docker privé.' : 'Seules les variables publiques sont incorporées à votre JavaScript ; jamais de secret.'}</p>}
-    {kind === 'backend' && <p className="ak-stack-subtle"><Info size={14}/> Les secrets sont chiffrés côté Django, masqués après enregistrement et injectés au démarrage du conteneur.</p>}
+    {kind === 'frontend' && <p className="ak-stack-subtle"><Info size={14}/> {serverFrontendProfile(profile) ? 'Variables injectées au démarrage ; les identifiants de bases externes doivent être enregistrés comme secrets.' : 'Seules les variables publiques sont incorporées à votre JavaScript ; jamais de secret.'}</p>}
+    {kind === 'backend' && <p className="ak-stack-subtle"><Info size={14}/> Les secrets sont chiffrés et injectés au démarrage. Pour une base externe, importez DATABASE_URL (ou les variables attendues par votre code).</p>}
+    {runtimeSecrets && secretNames.length > 0 && <p className="ak-stack-subtle">Secrets déjà enregistrés (valeurs masquées) : {secretNames.join(', ')}.</p>}
     {managed.map((item,index) => <div className="ak-stack-env-row ak-stack-env-managed" key={`managed-${index}`}>
       <input aria-label={`Nom variable automatique ${kind} ${index+1}`} value={item.key} readOnly={item.fixed}
         onChange={e => !item.fixed && onManagedKeyChange(e.target.value)} maxLength={100} spellCheck={false}/>
       <input aria-label={`Valeur automatique ${kind} ${index+1}`} value={item.value} readOnly aria-readonly="true"/>
-      {kind === 'backend' && <span className="ak-stack-env-fixed-spacer"/>}
+      {runtimeSecrets && <span className="ak-stack-env-fixed-spacer"/>}
     </div>)}
     {rows.map((item,index) => <div className="ak-stack-env-row" key={index}>
       <input aria-label={`Nom variable ${kind} ${index+1}`} placeholder="CLE" value={item.key} maxLength={160}
-        onChange={e=>edit(index,{key:e.target.value,secret:kind==='backend'&&sensitiveEnvName(e.target.value)})}/>
+        onChange={e=>edit(index,{key:e.target.value,secret:runtimeSecrets&&sensitiveEnvName(e.target.value)})}/>
       <input aria-label={`Valeur variable ${kind} ${index+1}`} placeholder="Valeur" value={item.value}
         type={item.secret ? 'password':'text'} onChange={e=>edit(index,{value:e.target.value})}/>
-      {kind === 'backend' && <label className="ak-stack-secret"><input type="checkbox" checked={Boolean(item.secret)} onChange={e=>edit(index,{secret:e.target.checked})}/> Secret</label>}
+      {runtimeSecrets && <label className="ak-stack-secret"><input type="checkbox" checked={Boolean(item.secret)} onChange={e=>edit(index,{secret:e.target.checked})}/> Secret</label>}
       <button type="button" className="button-outline" aria-label="Supprimer variable" onClick={()=>onChange(rows.filter((_,i)=>i!==index))}><Trash2 size={15}/></button>
     </div>)}
     {error && <div className="feedback error ak-stack-dismissible" role="alert"><span>{error}</span>
@@ -76,10 +79,11 @@ function Variables({kind, profile, rows, onChange, managed, onManagedKeyChange})
 
 function ComponentCard({kind,data,onChange,branches,probe,host,apiHost}) {
   const label = kind === 'frontend' ? 'Frontend' : 'Backend'
-  const choices = PROFILES[kind]
+  const compatible = probe.status === 'ready' ? stackProfileChoices(probe.analysis,kind) : []
+  const choices = PROFILES[kind].filter(([id]) => compatible.includes(id))
   const bad = probe.status === 'error'
   const managed = kind === 'frontend'
-    ? (data.profile === 'html' ? [] : [frontendApiVariable(data.profile,apiHost,data.api_env_key,probe.analysis,data.api_env_path)])
+    ? (!data.profile || data.profile === 'html' ? [] : [frontendApiVariable(data.profile,apiHost,data.api_env_key,probe.analysis,data.api_env_path)])
     : [{key:'PORT',value:'8000',fixed:true},{key:data.origin_env_key || 'FRONTEND_ORIGIN',value:`https://${apiHost}`}]
   const currentKey = kind === 'frontend' ? (managed[0]?.key || '') : managed[1].key
   const invalidKey = kind === 'frontend' ? !validFrontendApiKey(data.profile,currentKey) : !validBackendOriginKey(currentKey)
@@ -89,22 +93,22 @@ function ComponentCard({kind,data,onChange,branches,probe,host,apiHost}) {
       {probe.status === 'ready' ? probe.analysis?.framework : probe.status === 'loading' ? 'Analyse GitHub…' : bad ? 'Source invalide' : 'À analyser'}
     </span></div>
     <div className="ak-stack-fields"><label><span><GitBranch size={14}/> Branche {label}</span>
-      <select value={data.branch} onChange={e=>onChange({...data,branch:e.target.value,profile:'',api_env_key:''})}>
+      <select value={data.branch} onChange={e=>onChange({...data,branch:e.target.value,profile:'',profile_selected:false,api_env_key:''})}>
         {branches.length ? branches.map(name=><option key={name} value={name}>{name}</option>) : <option value={data.branch}>{data.branch}</option>}
       </select></label>
       <label><span><FolderGit2 size={14}/> Dossier source</span>
         <input aria-invalid={bad || !validPath(normalizeFolder(data.root_directory))} className={bad?'ak-stack-shake':''}
-          value={data.root_directory} onChange={e=>onChange({...data,root_directory:e.target.value,profile:'',api_env_key:''})} placeholder={kind==='frontend'?'frontend':'backend'}/>
+          value={data.root_directory} onChange={e=>onChange({...data,root_directory:e.target.value,profile:'',profile_selected:false,api_env_key:''})} placeholder={kind==='frontend'?'frontend':'backend'}/>
       </label></div>
     {probe.message && <p className={bad?'feedback error':'ak-stack-subtle'}>{probe.message}</p>}
-    <label><span>Recette de déploiement</span><select value={data.profile} onChange={e=>{
+    <label><span>Recette de déploiement</span><select value={compatible.includes(data.profile) ? data.profile : ''} disabled={probe.status!=='ready' || !choices.length} onChange={e=>{
       const nextProfile=e.target.value
       const previousDefault=frontendApiVariable(data.profile,apiHost,'',probe.analysis).key
-      onChange({...data,profile:nextProfile,
+      onChange({...data,profile:nextProfile,profile_selected:true,
         output_directory:stackOutputDirectory(nextProfile,data.output_directory,kind),
         ...(kind==='frontend' && (!data.api_env_key || data.api_env_key===previousDefault || !validFrontendApiKey(nextProfile,data.api_env_key)) ? {api_env_key:''} : {})})
     }}>
-      <option value="">Choisir un profil</option>
+      <option value="" disabled>{probe.status==='loading' ? 'Analyse en cours…' : choices.length ? 'Choisir un profil' : 'Aucune recette compatible détectée'}</option>
       {choices.map(([id,text])=><option key={id} value={id}>{text}</option>)}
     </select></label>
     {kind === 'frontend' && data.profile === 'npm_static' && <label><span>Dossier de sortie de compilation</span><select value={data.output_directory} onChange={e=>onChange({...data,output_directory:e.target.value})}><option value="build">build (React classique)</option><option value="dist">dist (Vue CLI)</option></select></label>}
@@ -118,11 +122,12 @@ function ComponentCard({kind,data,onChange,branches,probe,host,apiHost}) {
     <label><span>Chemin de vérification HTTP</span><input value={data.healthcheck} onChange={e=>onChange({...data,healthcheck:e.target.value})} placeholder="/"/></label>
     {kind === 'frontend' && data.profile === 'html' ? <p className="ak-stack-subtle">Un site HTML sans compilation ne lit pas les variables d’environnement. Configurez l’URL de l’API dans son JavaScript.</p> : <>
     {kind === 'frontend' && <label><span>Chemin de l’API (facultatif)</span><input value={data.api_env_path} onChange={e=>onChange({...data,api_env_path:e.target.value})} placeholder="/api" aria-invalid={!validApiPath(data.api_env_path)}/>{serverFrontendProfile(data.profile) && <small>L’adresse HTTPS ci-dessus est la destination publique. Au démarrage, cette variable reçoit l’URL Docker privée du backend (avec le chemin indiqué). Pour le navigateur, utilisez le domaine HTTPS.</small>}</label>}
-    <Variables kind={kind} profile={data.profile} rows={data.rows} managed={managed}
+    <Variables kind={kind} profile={data.profile} rows={data.rows} managed={managed} secretNames={data.secret_names}
       onManagedKeyChange={key=>onChange({...data,[kind==='frontend'?'api_env_key':'origin_env_key']:key})}
       onChange={rows=>onChange({...data,rows})}/></>}
-    {kind==='frontend' && data.profile!=='html' && data.rows.some(row=>row.key && !frontendEnvName(row.key,data.profile)) && <p className="feedback error" role="alert">Retirez ou renommez les variables incompatibles avec cette recette.</p>}
-    {invalidKey && <p className="feedback error" role="alert">Nom de variable automatique invalide pour ce profil.</p>}
+    {kind==='frontend' && data.profile && !serverFrontendProfile(data.profile) && (data.secret_names||[]).length>0 && <p className="feedback error" role="alert">Des secrets serveur sont enregistrés. Retirez-les dans les variables de l’environnement avant de choisir une recette statique.</p>}
+    {kind==='frontend' && data.profile!=='html' && data.rows.some(row=>row.key && !frontendEnvName(row.key,data.profile,Boolean(row.secret))) && <p className="feedback error" role="alert">Retirez ou renommez les variables incompatibles avec cette recette.</p>}
+    {data.profile && invalidKey && <p className="feedback error" role="alert">Nom de variable automatique invalide pour ce profil.</p>}
     {currentKey && data.rows.some(row=>row.key===currentKey) && <p className="feedback error" role="alert">Ce nom est déjà utilisé dans les variables personnalisées.</p>}
     {kind==='backend' && data.rows.some(row=>row.key==='DB_PATH' && /^\.\/?/.test(row.value||'')) && <p className="ak-stack-warning"><AlertTriangle size={15}/> DB_PATH relatif : le conteneur est en lecture seule. Prévoir par exemple /tmp/app.db (données éphémères) ou un stockage persistant externe.</p>}
   </section>
@@ -162,7 +167,7 @@ export default function StackDeploy({navigate,projectId}) {
         const asForm = (data, fallback, kind) => ({...INITIAL,branch:data?.branch||fallback,root_directory:data?.root_directory||'',hostname:data?.domain||'',
           profile:data?.profile||'',output_directory:stackOutputDirectory(data?.profile,data?.output_directory,kind),healthcheck:data?.healthcheck||'/',
           api_env_key:kind==='frontend'?(data?.api_env_key||''):'',api_env_path:data?.api_env_path ?? '/api',origin_env_key:kind==='backend'?(data?.origin_env_key||''):'',
-          rows:withoutManagedFields((data?.variables||[]).map(x=>({key:x.key,value:x.value,secret:false})),kind)
+          secret_names:data?.secret_names||[],rows:withoutManagedFields((data?.variables||[]).map(x=>({key:x.key,value:x.value,secret:false})),kind)
             .filter(row=>row.key !== (kind==='frontend'?data?.api_env_key:data?.origin_env_key))})
         setFrontend(asForm(existing?.frontend || (primaryKind==='frontend' ? singleService : null),branch,'frontend'))
         setBackend(asForm(existing?.backend || (primaryKind==='backend' ? singleService : null),branch,'backend'))
@@ -186,6 +191,8 @@ export default function StackDeploy({navigate,projectId}) {
   useEffect(()=>{
     if (!install || !repo) return
     let active = true
+    // Invalidate stale analysis immediately, not after the debounce.
+    setProbe({frontend:{status:'loading'},backend:{status:'loading'}})
     const timer = window.setTimeout(()=>{
       for (const [kind,data] of [['frontend',frontend],['backend',backend]]) {
         const folder = normalizeFolder(data.root_directory)
@@ -196,14 +203,10 @@ export default function StackDeploy({navigate,projectId}) {
         gitApi.directories(install,repo,data.branch,folder).then(result=>{
           if (!active)return
           const analysis = detectSource(result.files||[],result.package||null,result.python_frameworks)
-          const allowed = kind==='frontend' ? PROFILES.frontend.map(x=>x[0]) : BACKEND_PROFILES
-          const guessed = frontendProfile(analysis)
-          setProbe(old=>({...old,[kind]:{status:'ready',analysis}}))
-          if (allowed.includes(guessed)) {
-            const apply = kind==='frontend' ? setFrontend : setBackend
-            apply(old=>old.profile ? old : {...old,profile:guessed,
-              output_directory:stackOutputDirectory(guessed,analysis.framework==='Vue'?'dist':'build',kind)})
-          }
+          const choices = stackProfileChoices(analysis,kind)
+          setProbe(old=>({...old,[kind]:{status:'ready',analysis,message:choices.length?'':'Aucune recette approuvée ne correspond à ce dossier.'}}))
+          const apply = kind==='frontend' ? setFrontend : setBackend
+          apply(old=>old.branch===data.branch && normalizeFolder(old.root_directory)===folder ? reconcileStackProfile(old,analysis,kind) : old)
         }).catch(err=>{if(active)setProbe(old=>({...old,[kind]:{status:'error',message:errorText(err)}}))})
       }
     },450)
@@ -211,7 +214,7 @@ export default function StackDeploy({navigate,projectId}) {
   },[install,repo,frontend.branch,frontend.root_directory,backend.branch,backend.root_directory])
 
   const readySource = Boolean(probe.frontend.status==='ready' && probe.backend.status==='ready' &&
-    PROFILES.frontend.some(([key])=>key===frontend.profile) && PROFILES.backend.some(([key])=>key===backend.profile) &&
+    stackProfileChoices(probe.frontend.analysis,'frontend').includes(frontend.profile) && stackProfileChoices(probe.backend.analysis,'backend').includes(backend.profile) &&
     validPath(normalizeFolder(frontend.root_directory)) && validPath(normalizeFolder(backend.root_directory)))
   // The selected domain determines the locked .env values. DNS ownership and
   // real DNS validation remain mandatory and are enforced on the server.
@@ -224,7 +227,8 @@ export default function StackDeploy({navigate,projectId}) {
   const backOriginKey = backend.origin_env_key || 'FRONTEND_ORIGIN'
   const reservedByUser = (Boolean(frontApiKey) && (frontend.rows || []).some(row=>row.key===frontApiKey)) ||
     (backend.rows || []).some(row=>row.key===backOriginKey)
-  const validRows = frontend.profile === 'html' || frontend.rows.every(row => !row.key || frontendEnvName(row.key, frontend.profile))
+  const validRows = (serverFrontendProfile(frontend.profile) || !(frontend.secret_names||[]).length) &&
+    (frontend.profile === 'html' || frontend.rows.every(row => !row.key || frontendEnvName(row.key, frontend.profile,Boolean(row.secret))))
   const ready = readySource && validRows && hosts.valid && validApiPath(frontend.api_env_path) && validFrontendApiKey(frontend.profile,frontApiKey) &&
     validBackendOriginKey(backOriginKey) && !reservedByUser
   function componentPayload(data,kind) {
@@ -285,7 +289,7 @@ export default function StackDeploy({navigate,projectId}) {
     {step===1 && <section className="ak-stack-component"><h2>Vérification avant publication</h2>
       <div className="ak-stack-review"><div><strong>Frontend</strong><span>{frontend.branch} · /{normalizeFolder(frontend.root_directory)}</span><span>{configLabel(frontend.profile)}</span><span><Globe size={14}/> https://{frontHost}</span></div>
       <div><strong>Backend</strong><span>{backend.branch} · /{normalizeFolder(backend.root_directory)}</span><span>{configLabel(backend.profile)}</span><span><Globe size={14}/> https://{backendHost}</span></div></div>
-      <p className="ak-stack-subtle"><Info size={15}/> Le navigateur peut accéder à l'API par /__autokom_backend/ sur le domaine frontend. Les appels serveur utilisent BACKEND_INTERNAL_URL sur le réseau Docker privé. Les secrets backend ne sont jamais incorporés au build frontend.</p>
+      <p className="ak-stack-subtle"><Info size={15}/> Le navigateur peut accéder à l'API par /__autokom_backend/ sur le domaine frontend. Les appels serveur utilisent BACKEND_INTERNAL_URL sur le réseau Docker privé. Les secrets des services serveur ne sont jamais incorporés au build frontend.</p>
       <p className="ak-stack-subtle"><Layers3 size={15}/> Offre d’hébergement commune : ressources du projet existant, réparties entre frontend et backend.</p>
       <p className="ak-stack-subtle"><AlertTriangle size={15}/> Les deux services partagent les ressources du plan actif. Le runtime refusera de réserver plus que les quotas autorisés.</p>
       <ResourceEstimate components={[{label:'Frontend', profile:frontend.profile, analysis:probe.frontend.analysis},

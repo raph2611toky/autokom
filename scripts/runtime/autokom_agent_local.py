@@ -553,7 +553,7 @@ def public_vite_build_args(doc):
     args = []
     declarations = []
     for key, value in sorted(values.items()):
-        if not re.fullmatch(r'VITE_[A-Z][A-Z0-9_]{0,79}', key) or re.search(r'SECRET|PASSWORD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|SESSION', key):
+        if not re.fullmatch(r'VITE_[A-Z][A-Z0-9_]{0,79}', key) or re.search(r'SECRET|PASSWORD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|SESSION|AUTH_KEY|SERVICE_ROLE_KEY|DATABASE_URL|REDIS_URL|DB_URL|DB_URI|MONGODB_URI|CONNECTION_STRING|DSN', key):
             fail('Nom de variable Vite publique interdit.')
         if not isinstance(value, str) or len(value) > 1024 or any(ord(char) < 32 or ord(char) == 127 for char in value):
             fail('Valeur de variable Vite publique invalide.')

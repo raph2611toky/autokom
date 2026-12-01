@@ -86,6 +86,15 @@ class NextStackOutputTests(unittest.TestCase):
             validate_component('frontend','vite','dist',variables={'REACT_APP_TITLE':'wrong profile'})
         self.assertEqual(validate_component('frontend','html','')['api_env_key'], '')
 
+    def test_server_frontend_external_database_encrypted_only(self):
+        result = validate_component('frontend','python_flask','',secrets={'DATABASE_URL':'postgresql://placeholder'})
+        self.assertEqual(result['secrets']['DATABASE_URL'],'postgresql://placeholder')
+        for kind,profile,values in [('frontend','vite',{'DATABASE_URL':'placeholder'}),
+                                    ('frontend','python_flask',{'VITE_API_TOKEN':'placeholder'}),
+                                    ('frontend','python_flask',{'LD_PRELOAD':'placeholder'})]:
+            with self.subTest(profile=profile,values=values), self.assertRaises(SerializerError):
+                validate_component(kind,profile,'' ,secrets=values)
+
     def test_serializer_accepts_legacy_options_before_validation(self):
         entry=next(n for n in SERIALIZER.body if isinstance(n,ast.Assign)
                    and any(isinstance(target,ast.Name) and target.id=='output_directory' for target in n.targets))

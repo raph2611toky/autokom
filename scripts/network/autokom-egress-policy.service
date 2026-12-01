@@ -1,0 +1,8 @@
+[Unit]
+Description=AUTOKOM filtered IPv4 application egress
+After=nftables.service ufw.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/autokom/network/autokom-egress.nft

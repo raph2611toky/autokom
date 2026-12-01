@@ -1,9 +1,10 @@
 import { serverFrontendProfile, validServerFrontendKey, validFrontendApiKey } from './stackDomains.js'
 /** Parse a small .env file into named non-multiline fields; never log values. */
-export const sensitiveEnvName = key => /(?:PASSWORD|SECRET|TOKEN|PRIVATE_KEY|API_KEY|DATABASE_URL|REDIS_URL)/i.test(key)
+export const sensitiveEnvName = key => /(?:PASSWORD|SECRET|TOKEN|PRIVATE_KEY|API_KEY|ACCESS_KEY|SERVICE_ROLE_KEY|CREDENTIAL|AUTH_KEY|DATABASE_URL|REDIS_URL|DB_URL|DB_URI|MONGODB_URI|CONNECTION_STRING|DSN)/i.test(key)
 export const publicEnvName = key => /^(?:VITE_|REACT_APP_|VUE_APP_|NEXT_PUBLIC_)/.test(key) && !sensitiveEnvName(key)
-export function frontendEnvName(key, profile) {
-  if (serverFrontendProfile(profile)) return validServerFrontendKey(key)
+export function frontendEnvName(key, profile, secret = false) {
+  if (serverFrontendProfile(profile)) return validServerFrontendKey(key,secret) && (secret || !sensitiveEnvName(key))
+  if (secret) return false
   if (profile === 'html') return false
   return profile ? validFrontendApiKey(profile, key) : publicEnvName(key)
 }
@@ -21,8 +22,9 @@ export function parseStackEnv(text, kind, profile) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,159}$/.test(key) || key.startsWith('AUTOKOM_') || key.startsWith('DOCKER_')) throw new Error('Une clé .env est interdite ou mal formée.')
     if (value.startsWith('"') && value.endsWith('"') && value.length >= 2 || value.startsWith("'") && value.endsWith("'") && value.length >= 2) value = value.slice(1, -1)
     if (value.includes('\0') || value.includes('\r')) throw new Error('Valeur de variable invalide.')
-    if (kind === 'frontend' && !frontendEnvName(key, profile)) throw new Error(`La variable ${key} ne peut pas être exposée au navigateur.`)
-    map.set(key, { key, value, secret:kind === 'backend' && sensitiveEnvName(key) })
+    const secret = (kind === 'backend' || serverFrontendProfile(profile)) && sensitiveEnvName(key)
+    if (kind === 'frontend' && !frontendEnvName(key, profile, secret)) throw new Error(`La variable ${key} ne peut pas être exposée au navigateur.`)
+    map.set(key, { key, value, secret })
     if (map.size > 50) throw new Error('Trop de variables (maximum 50).')
   }
   return [...map.values()]
@@ -31,9 +33,9 @@ export function stackEnvPayload(rows, kind, profile) {
   const variables = {}, secrets = {}
   for (const item of rows || []) {
     if (!item?.key || typeof item.value !== 'string') continue
-    if (kind === 'frontend' && !frontendEnvName(item.key, profile)) throw new Error('Variable frontend non publique.')
-    const target = kind === 'backend' && item.secret ? secrets : variables
-    if (kind === 'backend' && !item.secret && sensitiveEnvName(item.key)) throw new Error('Une variable backend sensible doit être chiffrée.')
+    if (kind === 'frontend' && !frontendEnvName(item.key, profile, Boolean(item.secret))) throw new Error('Variable frontend non publique.')
+    const target = (kind === 'backend' || serverFrontendProfile(profile)) && item.secret ? secrets : variables
+    if ((kind === 'backend' || serverFrontendProfile(profile)) && !item.secret && sensitiveEnvName(item.key)) throw new Error('Une variable backend sensible doit être chiffrée.')
     target[item.key] = item.value
   }
   return {variables,secrets}

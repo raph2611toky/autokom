@@ -32,7 +32,7 @@ test('URL par recette, chemin personnalisable, HTML sans fausse variable',()=>{
 test('variables runtime non sensibles et isolation des préfixes de build',()=>{
  const rows=parseStackEnv('APP_MODE=production\nBACKEND_URL=https://example.com','frontend','python_flask')
  assert.deepEqual(stackEnvPayload(rows,'frontend','python_flask'),{variables:{APP_MODE:'production',BACKEND_URL:'https://example.com'},secrets:{}})
- for(const key of ['API_TOKEN','DATABASE_URL','LD_PRELOAD','PORT']) assert.throws(()=>parseStackEnv(`${key}=x`,'frontend','python_flask'))
+ for(const key of ['VITE_API_TOKEN','LD_PRELOAD','PORT']) assert.throws(()=>parseStackEnv(`${key}=x`,'frontend','python_flask'))
  assert.throws(()=>parseStackEnv('REACT_APP_TITLE=x','frontend','vite'))
  assert.throws(()=>parseStackEnv('VITE_TITLE=x','frontend','html'))
 })

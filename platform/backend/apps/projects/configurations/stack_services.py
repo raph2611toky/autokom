@@ -31,7 +31,7 @@ from apps.deployments.runs.services import (
 FRONT_PROFILES = {'vite', 'npm_static', 'html', 'next_export', 'next_server'} | set(BACKEND_RUNTIMES)
 ENV_KEY = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,159}$')
 PUBLIC_PREFIXES = ('VITE_', 'REACT_APP_', 'VUE_APP_', 'NEXT_PUBLIC_')
-DANGEROUS_KEYS = ('PASSWORD', 'SECRET', 'TOKEN', 'PRIVATE_KEY', 'API_KEY', 'DATABASE_URL', 'REDIS_URL')
+DANGEROUS_KEYS = ('PASSWORD', 'SECRET', 'TOKEN', 'PRIVATE_KEY', 'API_KEY', 'DATABASE_URL', 'REDIS_URL', 'SERVICE_ROLE_KEY', 'ACCESS_KEY', 'CREDENTIAL', 'AUTH_KEY', 'DB_URL', 'DB_URI', 'MONGODB_URI', 'CONNECTION_STRING', 'DSN')
 MANAGED_KEY = re.compile(r'^[A-Z][A-Z0-9_]{0,99}$')
 
 
@@ -49,9 +49,9 @@ def _valid_managed_name(name):
     return (bool(MANAGED_KEY.fullmatch(name)) and not name.startswith(('AUTOKOM_', 'DOCKER_')))
 
 
-def _valid_server_frontend_key(name):
+def _valid_server_frontend_key(name, secret=False):
     return (bool(MANAGED_KEY.fullmatch(name)) and
-            not re.search(r'SECRET|PASSWORD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|SESSION|AUTH_KEY|DATABASE_URL|REDIS_URL', name) and
+            (not name.startswith(PUBLIC_PREFIXES) if secret else not re.search(r'SECRET|PASSWORD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|SESSION|AUTH_KEY|DATABASE_URL|REDIS_URL|SERVICE_ROLE_KEY|DB_URL|DB_URI|MONGODB_URI|CONNECTION_STRING|DSN', name)) and
             not re.match(r'^(AUTOKOM_|DOCKER_|LD_|DYLD_|PYTHON|JAVA_|JDK_|NODE_|PHP_|GUNICORN_|UVICORN_|FLASK_|DJANGO_)', name) and
             name not in {'PATH', 'HOME', 'PORT', 'USER', 'SHELL', 'ENV', 'BASH_ENV', 'IFS', 'CLASSPATH', 'BACKEND_INTERNAL_URL'})
 
@@ -138,7 +138,7 @@ class StackComponentSerializer(serializers.Serializer):
             elif (not _valid_managed_name(generated) or
                     not any(generated.startswith(prefix) and len(generated) > len(prefix) for prefix in allowed) or
                     any(marker in generated for marker in ('SECRET', 'PASSWORD', 'TOKEN', 'PRIVATE', 'CREDENTIAL',
-                                                            'API_KEY', 'ACCESS_KEY', 'SESSION', 'AUTH_KEY', 'DATABASE_URL', 'REDIS_URL'))):
+                                                            'API_KEY', 'ACCESS_KEY', 'SESSION', 'AUTH_KEY', 'DATABASE_URL', 'REDIS_URL', 'SERVICE_ROLE_KEY', 'DB_URL', 'DB_URI', 'MONGODB_URI', 'CONNECTION_STRING', 'DSN'))):
                 raise serializers.ValidationError({'api_env_key': 'Nom de variable publique invalide pour ce profil.'})
             attrs['api_env_key'] = generated
             if not _valid_api_path(attrs.get('api_env_path', '/api')):
@@ -158,14 +158,14 @@ class StackComponentSerializer(serializers.Serializer):
             if '\x00' in value or '\n' in value or '\r' in value:
                 raise serializers.ValidationError({'variables': 'Une valeur par ligne est obligatoire.'})
             if kind == 'frontend':
-                valid = (_valid_server_frontend_key(name) if profile in BACKEND_RUNTIMES else
+                valid = (_valid_server_frontend_key(name, name in secrets_dict) if profile in BACKEND_RUNTIMES else
                          _valid_managed_name(name) and any(name.startswith(prefix) and len(name) > len(prefix) for prefix in allowed) and
-                         not any(marker in name for marker in ('SECRET', 'PASSWORD', 'TOKEN', 'PRIVATE', 'CREDENTIAL', 'API_KEY', 'ACCESS_KEY', 'SESSION', 'AUTH_KEY', 'DATABASE_URL', 'REDIS_URL')))
+                         not any(marker in name for marker in ('SECRET', 'PASSWORD', 'TOKEN', 'PRIVATE', 'CREDENTIAL', 'API_KEY', 'ACCESS_KEY', 'SESSION', 'AUTH_KEY', 'DATABASE_URL', 'REDIS_URL', 'SERVICE_ROLE_KEY', 'DB_URL', 'DB_URI', 'MONGODB_URI', 'CONNECTION_STRING', 'DSN')))
                 if not valid:
                     raise serializers.ValidationError({'variables': 'Variable frontend non autorisée pour ce profil.'})
             if kind == 'backend' and name in values and any(marker in name.upper() for marker in DANGEROUS_KEYS):
                 raise serializers.ValidationError({'variables': 'Utilisez le champ secret chiffré pour cette variable.'})
-        if kind == 'frontend' and secrets_dict:
+        if kind == 'frontend' and secrets_dict and profile not in BACKEND_RUNTIMES:
             raise serializers.ValidationError({'secrets': 'Aucun secret dans le bundle JavaScript.'})
         if sum(len(v) for v in list(values.values()) + list(secrets_dict.values())) > 32768:
             raise serializers.ValidationError('Variables trop volumineuses.')
@@ -300,6 +300,8 @@ def stack_summary(stack):
                  .order_by('key').values('key', 'value'))
     bvars = list(EnvironmentVariable.objects.filter(environment=stack.backend_environment, secret__isnull=True)
                  .order_by('key').values('key', 'value'))
+    fsecrets = list(EnvironmentVariable.objects.filter(environment=stack.frontend_environment, secret__isnull=False)
+                    .order_by('key').values_list('key', flat=True))
     bsecrets = list(EnvironmentVariable.objects.filter(environment=stack.backend_environment, secret__isnull=False)
                     .order_by('key').values_list('key', flat=True))
     return {
@@ -317,7 +319,7 @@ def stack_summary(stack):
                      'healthcheck': fcfg.healthcheck_path if fcfg else '/',
                      'domain': fdomain.hostname if fdomain else '',
                      'verification': domain_summary(fdomain, include_challenge=True).get('verification') if fdomain else None,
-                     'variables': fvars},
+                     'variables': fvars, 'secret_names': fsecrets},
         'backend': {'environment_id': str(stack.backend_environment_id),
                     'branch': bcfg.branch if bcfg else '', 'root_directory': bcfg.root_directory if bcfg else '',
                     'profile': (bcfg.settings or {}).get('frontend_profile') if bcfg else '',
@@ -435,6 +437,9 @@ def configure_stack(user, project_id, attrs):
         if previous_front and not previous_front_key and (previous_front.settings or {}).get('stack_hostname'):
             previous_front_key = _frontend_api_key((previous_front.settings or {}).get('frontend_profile', ''))
         previous_back_key = (previous_back.settings or {}).get('stack_origin_env_key', 'FRONTEND_ORIGIN') if previous_back and (previous_back.settings or {}).get('stack_hostname') else None
+        if (attrs['frontend']['profile'] not in BACKEND_RUNTIMES and
+                EnvironmentVariable.objects.filter(environment=frontend_env, secret__isnull=False).exists()):
+            raise ValidationError({'frontend': 'Des secrets serveur existent : retirez-les dans les variables de cet environnement avant un profil statique.'})
         frontend_cfg = _component_config(frontend_env, user, attrs['frontend'], 'frontend', high_availability_requested=attrs['high_availability_requested'])
         backend_cfg = _component_config(backend_env, user, attrs['backend'], 'backend', high_availability_requested=attrs['high_availability_requested'])
         # Claim both names under their own environment. An existing domain in a

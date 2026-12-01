@@ -37,6 +37,7 @@ import base64
 import urllib.request
 import threading
 import autokom_internal_ingress as ingress
+import autokom_egress as egress
 import autokom_preview_access as preview
 import autokom_wireguard as wireguard
 from autokom_customer_diagnostics import capture as capture_customer_diagnostics, read as read_customer_diagnostics
@@ -507,12 +508,25 @@ def _docker_deploy_inner(params):
                     any(part in ('.', '..') for part in api_path.split('/'))):
                 raise BrokerError('AUTOKOM_STACK_FRONTEND_API_INVALID')
             variables[api_key] = variables['BACKEND_INTERNAL_URL'] + api_path
+    # A dedicated IPv4 NAT network per environment; retain the original
+    # internal bridge for Nginx and frontend/backend aliases.
+    egress_name = None
+    if params.get('external_network_requested') is True:
+        egress_name = egress.network_name(scoped_id(environment))
+        try:
+            egress.prepare(egress_name,run,subprocess.run)
+        except (ValueError,OSError) as exc:
+            raise BrokerError(str(exc) if str(exc).startswith('AUTOKOM_EGRESS_') else 'AUTOKOM_EGRESS_NETWORK_INVALID: sortie Internet non vérifiable.') from exc
     envfile=_env_file(environment,rid,variables)
     # Customer processes run as UID 10001, without extra capabilities, mounts or Docker socket.
     argv=['docker','run','-d','--name',name,'--network',network]
-    if stack_role == 'backend':
-        # Immutable alias: the previous backend may remain connected until
-        # the two-service cutover is committed. Never use a shared 'backend' alias.
+    if egress_name:
+        private_attachment = 'name=' + network
+        if stack_role == 'backend':
+            private_attachment += ',alias=backend-' + rid.replace('-', '')[:20]
+        argv[-1] = private_attachment
+        argv.extend(['--network','name='+egress_name+',gw-priority=1'])
+    elif stack_role == 'backend':
         argv.extend(['--network-alias', 'backend-' + rid.replace('-', '')[:20]])
     argv += [
           '--cpus',str(cpu/1000),'--memory',f'{mem}m','--memory-swap',f'{mem}m',
@@ -530,7 +544,7 @@ def _docker_deploy_inner(params):
             envfile.unlink(missing_ok=True)  # secrets are never kept as host .env files after create
         # Nginx owns the trusted loopback listener. Customer has NO published ports.
         try:
-            relay = ingress.create(name, network, port, execute=run, available=PROXY, enabled=ENABLED)
+            relay = ingress.create(name, network, port, execute=run, available=PROXY, enabled=ENABLED, egress_network=egress_name)
         except ingress.IngressError as exc:
             # Log only validated reason labels, never Docker inspect or customer content.
             failure_reason = exc.reason
@@ -554,7 +568,7 @@ def _docker_deploy_inner(params):
         previous=_load_state(environment)
         cloud_delivery = ha_feature_enabled() and params.get('cloud_delivery_requested') is True
         doc={'environment_id':environment,'run_id':rid,'internal_port':port,'port':external_port,
-             'name':name,'network':network,'healthcheck':health,**relay,
+             'name':name,'network':network,'egress_network':egress_name,'healthcheck':health,**relay,
              'image_digest':image, 'restored_image':bool(restore),
              # The central feature gate wins over any stale Django run/configuration.
              # In single-server mode no image is queued for Artifact Registry/MIG.
