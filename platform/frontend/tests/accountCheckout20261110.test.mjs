@@ -31,12 +31,12 @@ test('le checkout vérifie le droit du compte et le résultat du backend', () =>
 test('la HA est temporairement suspendue indépendamment du plan de compte', () => {
   const source = read('../src/pages/Deploy.jsx')
   assert.match(source, /highAvailability: false/)
-  assert.match(source, /serveur principal uniquement/)
-  assert.match(source, /haute disponibilité est temporairement suspendue/i)
+  assert.doesNotMatch(source, /serveur principal uniquement/)
+  assert.doesNotMatch(source, /haute disponibilité est temporairement suspendue/i)
   assert.doesNotMatch(source, /checked=\{Boolean\(form\.highAvailability\)\}/)
 })
 
-test('Tarifs retrouve ses trois cartes et les quatre durées restent dans Découverte', () => {
+test('Tarifs retrouve ses trois cartes et les deux durées restent dans Découverte', () => {
   const pricing = read('../src/pages/Pricing.jsx')
   assert.match(pricing, /PRICING_PLANS\.map\(plan/)
   assert.match(pricing, /Souscription bientôt disponible/)
@@ -44,5 +44,5 @@ test('Tarifs retrouve ses trois cartes et les quatre durées restent dans Décou
   assert.match(pricing, /Frontend \+ backend/)
   assert.match(pricing, /30 jours/)
   assert.match(pricing, /15 jours/)
-  assert.match(pricing, /7 jours/)
+  assert.doesNotMatch(pricing, /7 jours avec HA|sans HA|avec HA/)
 })

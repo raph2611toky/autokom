@@ -161,7 +161,8 @@ export async function getRemoteProjectDetail(id, { environmentId, runId } = {}) 
  */
 export async function saveRemoteProject(form, { onCreated = () => {}, onPreviewProgress } = {}) {
   const configurationValues = toBackendConfiguration(form)
-  const requestedKind = String(form.environment || 'production').toUpperCase()
+  const requestedKind = String(form.environment ?? 'production').toUpperCase()
+  if (!['PRODUCTION', 'STAGING'].includes(requestedKind)) throw new Error('Choisissez Préproduction ou Production.')
   let projectId = form.backendProjectId || ''
   let envId = form.backendEnvironmentId || ''
   // Les offres payantes ne sont jamais accordees par le navigateur : Django valide
@@ -182,12 +183,11 @@ export async function saveRemoteProject(form, { onCreated = () => {}, onPreviewP
     if (!projectId || !envId) throw new Error('Réponse de création de projet incomplète.')
     onCreated({ backendProjectId: projectId, backendEnvironmentId: envId, ...(created.domain ? { managedDomain: created.domain } : {}) })
   }
-  if (!['PRODUCTION', 'STAGING', 'DEVELOPMENT'].includes(requestedKind)) throw new Error('Environnement invalide.')
   const environments = (await projectsApi.environments(projectId))?.environments || []
   let selected = environments.find(env => env.kind === requestedKind)
   if (!selected || requestedKind === 'STAGING') {
     if (requestedKind === 'PRODUCTION') throw new Error('Environnement de production introuvable.')
-    const name = requestedKind === 'STAGING' ? 'Préproduction' : 'Développement'
+    const name = 'Préproduction'
     const response = await projectsApi.createEnvironment(projectId, { name, kind: requestedKind })
     selected = response?.environment
   }
@@ -246,7 +246,7 @@ export function remoteProjectToForm(detail) {
     repository: project.repository_url, githubRepositoryId: project.repository_external_id,
     branch: cfg.branch || project.default_branch || 'main', workdir: cfg.root_directory || './',
     pipelineMode: (cfg.mode || 'DEVOPS').toLowerCase(),
-    environment: (env.kind || env.slug).toLowerCase(),
+    environment: (env.kind || env.slug).toLowerCase() === 'development' ? '' : (env.kind || env.slug).toLowerCase(),
     wireguardOnly: env.wireguard_only === true,
     autoDeploy: Boolean(cfg.auto_deploy),
     frontendEnv: (detail.variables || []).filter(item => /^(?:VITE_|REACT_APP_|VUE_APP_|NEXT_PUBLIC_)/.test(item.key) && !item.secret_id).map(item => ({key:item.key, value:item.value})),

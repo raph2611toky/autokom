@@ -25,7 +25,7 @@ export default function Account({ navigate }) {
       {error ? <p role="alert" className="feedback error">{error}</p> : !subscription ?
         <p role="status">Chargement des droits du compte…</p> : launch ? <>
         <strong className="ak-subscription-current">{launch.offer}</strong>
-        <p>DevOps et DevSecOps · option haute disponibilité de deux instances.</p>
+        <p>DevOps et DevSecOps.</p>
         {launch.unlimited ? <p>Autorisation administrateur sans expiration.</p> :
           <p>Durée déclenchée à la première publication réussie du dépôt.</p>}
         {launch.projects?.map(project => <p key={project.project_id}>
@@ -35,7 +35,6 @@ export default function Account({ navigate }) {
         </p>)}
       </> : <>
         <strong className="ak-subscription-current">{subscription.plan_name}</strong>
-        <p>{subscription.max_instances} instance(s) autorisée(s) · HA {subscription.ha_available ? 'disponible' : 'indisponible'}</p>
         {subscription.expires_at && <p>Échéance {new Date(subscription.expires_at).toLocaleDateString('fr-FR')}</p>}
       </>}
       <button type="button" className="button-outline" onClick={() => navigate('/pricing')}>

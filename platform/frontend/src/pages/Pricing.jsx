@@ -9,7 +9,7 @@ import '../styles/pricing.css'
 const questions = [
   { question: 'Dois-je payer pour publier ?', answer: 'Non. L’offre gratuite de lancement est disponible sans paiement. Votre durée commence à la première mise en ligne réussie.' },
   { question: 'Puis-je changer de dépôt GitHub ?', answer: 'Avant le premier déploiement, oui. Après la première publication, le compte GitHub reste lié au dépôt publié, même si le projet est supprimé.' },
-  { question: 'Puis-je ajouter mon backend ensuite ?', answer: 'Oui, dans le même dépôt. L’échéance est recalculée à 15 jours depuis la première publication, ou 7 jours avec haute disponibilité ; elle n’est jamais remise à zéro.' },
+  { question: 'Puis-je ajouter mon backend ensuite ?', answer: 'Oui, dans le même dépôt. L’échéance est recalculée à 15 jours depuis la première publication ; elle n’est jamais remise à zéro.' },
   { question: 'Que se passe-t-il à expiration ?', answer: 'Les accès publics sont suspendus. Les conteneurs restent conservés pendant 24 heures ; la suppression définitive dépendra de la disponibilité d’un parcours de renouvellement.' },
 ]
 export function activePricingPlan(subscription) {
@@ -38,7 +38,7 @@ export default function Pricing({ navigate }) {
     <section className="ak-pricing-hero" aria-labelledby="ak-pricing-title">
       <div className="ak-pricing-heading">
         <h1 id="ak-pricing-title">Offre gratuite de lancement</h1>
-        <p>Déployez votre application avec DevOps ou DevSecOps, avec ou sans haute disponibilité. Aucun paiement n’est demandé pour cette offre temporaire.</p>
+        <p>Déployez votre application avec DevOps ou DevSecOps. Aucun paiement n’est demandé pour cette offre temporaire.</p>
       </div>
       <fieldset className="ak-pricing-switch">
         <legend>Facturation</legend>
@@ -68,8 +68,8 @@ export default function Pricing({ navigate }) {
           }}>{canSubscribe ? plan.cta : 'Souscription bientôt disponible'}{canSubscribe && <ArrowRight size={18}/>}</button>}
           <ul className="ak-pricing-benefits">
             {(plan.id === 'free' ? ['DevOps et DevSecOps', 'Un dépôt GitHub et des domaines AUTOKOM',
-              'Journaux et suivi des publications', 'Frontend uniquement · 30 jours sans HA ou 15 jours avec HA',
-              'Frontend + backend · 15 jours sans HA ou 7 jours avec HA'] : plan.benefits).map(feature =>
+              'Journaux et suivi des publications', 'Frontend uniquement · 30 jours',
+              'Frontend + backend · 15 jours'] : plan.benefits).map(feature =>
                 <li key={feature}><Check size={16} aria-hidden="true"/><span>{feature}</span></li>)}
           </ul>
         </article>

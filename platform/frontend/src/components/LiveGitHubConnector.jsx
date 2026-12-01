@@ -116,7 +116,7 @@ export default function LiveGitHubConnector({ form, update, onNotice, onConnecti
     gitApi.directories(form.githubInstallationId, form.githubRepositoryId, form.branch, browsePath).then(data => {
       if (active) {
         setDirectories(data?.directories || [])
-        const detected = detectSource(data?.files || [], data?.package || null)
+        const detected = detectSource(data?.files || [], data?.package || null, data?.python_frameworks)
         setBrowseAnalysis(detected.available ? { ...recommendFrontendCommands(detected, data?.files || []), storageWarning: data?.storage_guard?.detected ? data.storage_guard.message : '' } : null)
       }
     }).catch(err => { if (active) { setDirectories([]); setError(errorText(err)) } })

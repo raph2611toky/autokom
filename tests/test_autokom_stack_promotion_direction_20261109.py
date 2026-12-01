@@ -12,7 +12,7 @@ SOURCE = ROOT / 'platform/backend/apps/projects/configurations/stack_services.py
 def test_preserve_original_backend_variables_and_secrets():
     source = SOURCE.read_text(encoding='utf-8')
     ast.parse(source)
-    assert '_primary_service_is_backend(frontend_env)' in source
+    assert "_primary_service_is_backend(frontend_env, attrs['frontend'], attrs['backend'])" in source
     assert 'SecretReference.objects.filter(project=project, environment=frontend_env).update(' in source
     assert 'EnvironmentVariable.objects.filter(environment=frontend_env).update(' in source
     assert 'environment=backend_env' in source

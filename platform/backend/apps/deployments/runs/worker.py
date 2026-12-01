@@ -418,6 +418,11 @@ def _release_docker_and_proxy(run, *, stack=None, stack_role=None, restore=None)
             from apps.projects.configurations.stack_services import stack_domain_hostname
             stack_options['stack_backend_hostname'] = stack_domain_hostname(
                 stack.stack.backend_environment, backend_cfg)
+            options = run.configuration.settings or {}
+            from apps.projects.configurations.services import BACKEND_RUNTIMES
+            if options.get('frontend_profile') in BACKEND_RUNTIMES:
+                stack_options['stack_frontend_api_key'] = options.get('stack_api_env_key', 'API_URL')
+                stack_options['stack_frontend_api_path'] = options.get('stack_api_env_path', '/api')
     private_preview = getattr(run.environment, 'wireguard_only', False)
     if private_preview:
         add_customer_trace(run, 'release', 'broker', 'Préparation et vérification automatiques du réseau WireGuard.')

@@ -1,10 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, Settings2, Trash2, Archive, RotateCcw, Save, LoaderCircle, History } from 'lucide-react'
 import { projectsApi } from '../services/projectsApi.js'
-import { deploymentsApi } from '../services/deploymentsApi.js'
 import { getRemoteProjectDetail, errorText } from '../services/projectWorkflow.js'
-import { publicSiteUrl } from '../services/sitePresentation.js'
-import { cloudAvailability } from '../services/cloudAvailability.js'
 import ProjectPublicSite from '../components/ProjectPublicSite.jsx'
 import PreviewAccess from '../components/PreviewAccess.jsx'
 import { PLATFORM_PREPROD } from '../config/runtime.js'
@@ -19,7 +16,6 @@ export default function LiveProjectSettings({ navigate, projectId }) {
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const [notice,setNotice] = useState('')
-  const [cloudStatus,setCloudStatus] = useState(null)
   const [removeOpen, setRemoveOpen] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
 
@@ -31,19 +27,6 @@ export default function LiveProjectSettings({ navigate, projectId }) {
     }).catch(err => { if(active) setError(errorText(err)) }).finally(() => {if(active)setLoading(false)})
     return () => {active=false}
   },[projectId])
-
-  useEffect(() => {
-    const envId=record?.environment?.id
-    if (!projectId || !envId) return
-    let active=true
-    const refresh=() => deploymentsApi.highAvailabilityStatus(projectId, envId)
-      .then(result => { if(active) setCloudStatus(result) }).catch(() => {
-        if (active) setCloudStatus(null)
-      })
-    refresh()
-    const timer=window.setInterval(refresh, 30000)
-    return () => {active=false;window.clearInterval(timer)}
-  }, [projectId, record?.environment?.id])
 
   async function operation(task, success) {
     if(busy)return
@@ -66,7 +49,6 @@ export default function LiveProjectSettings({ navigate, projectId }) {
   if(loading) return <section className="ak-workspace-empty" role="status"><LoaderCircle className="ak-spin" size={18}/> Chargement des paramètres…</section>
   if(!record) return <div className="ak-workspace-empty"><p role="alert">{error || 'Projet introuvable'}</p><button type="button" className="button-outline" onClick={() => navigate('/projects')}>Mes projets</button></div>
   const project=record.project
-  const availability=cloudAvailability(cloudStatus, Boolean(publicSiteUrl(project.public_site)))
   return <>
     <div className="ak-back-line"><button type="button" className="button-quiet" onClick={() => navigate(`/projects/${projectId}`)}><ArrowLeft size={16}/> Détails du projet</button></div>
     <section className="page-hero ak-workspace-hero"><div><h1><Settings2 size={26}/> Paramètres · {project.name}</h1><p>Gérer le projet, son adresse publique et son cycle de vie.</p></div><div className="ak-project-settings-shortcuts"><button type="button" className="button-outline" onClick={() => navigate(`/projects/${projectId}/configure`)} disabled={project.status === 'ARCHIVED'}><Settings2 size={16}/> Modifier la configuration</button><button type="button" className="button-outline" onClick={() => navigate(`/projects/${projectId}/history`)}><History size={16}/> Voir les déploiements</button></div></section>
@@ -76,15 +58,6 @@ export default function LiveProjectSettings({ navigate, projectId }) {
     {project.status === 'ACTIVE' && !project.has_service_stack && (record.environments || [])
       .filter(env => env.is_active !== false && (env.kind === 'STAGING' || (PLATFORM_PREPROD && env.slug === 'production')))
       .map(env => <PreviewAccess key={env.id} projectId={projectId} environment={env}/>)}
-    <section className="ak-workspace-sheet" aria-label="Disponibilité des applications GCP">
-      <h2>Disponibilité et réplicas GCP</h2>
-      <p>Option haute disponibilité · <strong>{availability.option}</strong></p>
-      <p>Réplicas cloud sains · <strong>{availability.replicas}</strong></p>
-      <p>Publication GCP · <strong>{availability.delivery}</strong></p>
-      <p>Load balancer HTTP · <strong>{availability.http}</strong></p>
-      <p>HTTPS public via GCP · <strong>{availability.https}</strong></p>
-      {availability.note && <p>{availability.note}</p>}
-    </section>
     <section className="ak-workspace-sheet ak-project-settings-main"><h2>Informations générales</h2>
       <form onSubmit={event => {event.preventDefault();operation(() => projectsApi.update(projectId,{name:name.trim(),description}), 'Paramètres enregistrés.')}}>
         <label htmlFor="ak-settings-name">Nom du projet</label>

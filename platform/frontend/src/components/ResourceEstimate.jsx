@@ -6,11 +6,10 @@ const fr = new Intl.NumberFormat('fr-FR')
 export default function ResourceEstimate({ components, highAvailability }) {
   const estimate = estimateResources(components, { highAvailability })
   if (!estimate) return null
-  const { total, services, replicas } = estimate
+  const { total, services } = estimate
   return <section className="ak-resource-estimate" aria-label="Ressources recommandées">
     <div className="ak-resource-estimate-heading">
       <h3>Ressources recommandées</h3>
-      <span>{replicas} {replicas === 1 ? 'réplique par service' : 'répliques par service'}</span>
     </div>
     <div className="ak-review-list">
       <div><Cpu size={17}/><span>Processeur</span><strong>{fr.format(total.cpu / 1000)} vCPU</strong></div>

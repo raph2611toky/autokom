@@ -77,7 +77,9 @@ def test_client_and_api_no_longer_offer_ha_during_suspension():
     stack = (ROOT / 'platform/frontend/src/pages/StackDeploy.jsx').read_text()
     workflow = (ROOT / 'platform/frontend/src/services/projectWorkflow.js').read_text()
     serializers = (ROOT / 'platform/backend/apps/projects/configurations/serializers.py').read_text()
-    assert 'Haute disponibilité est temporairement suspendue' in deploy or 'haute disponibilité est temporairement suspendue' in deploy
+    assert 'haute disponibilité est temporairement suspendue' not in deploy.lower()
+    assert 'checked={Boolean(form.highAvailability)}' not in deploy
+    assert 'Disponibilité et réplicas GCP' not in (ROOT / 'platform/frontend/src/pages/LiveProjectSettings.jsx').read_text()
     assert 'high_availability_requested:false' in stack
     assert 'high_availability_requested: false' in workflow
     assert "not settings.AUTOKOM_HA_ENABLED" in serializers

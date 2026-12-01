@@ -38,10 +38,10 @@ export const PRICING_PLANS = Object.freeze([
     annual: 1490000,
     highlighted: false,
     capacity: 'Profil recommandé après analyse',
-    servers: 'Jusqu’à 2 serveurs',
+    servers: 'Serveur principal',
     projects: 'Projets selon quotas',
     cta: 'Choisir Professionnel',
-    benefits: ['Tout dans Essentiel', 'Option haute disponibilité', 'Deux serveurs distincts au maximum', 'Mise à l’échelle encadrée', 'Suivi renforcé des opérations'],
+    benefits: ['Tout dans Essentiel', 'Suivi renforcé des opérations'],
   },
 ])
 

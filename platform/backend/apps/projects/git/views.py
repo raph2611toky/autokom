@@ -239,6 +239,21 @@ class GitHubDirectoriesAPIView(APIView):
                                 }
                     except (ValueError, TypeError, KeyError, binascii.Error):
                         package = None
+            python_frameworks = None
+            if any(item['name'] == 'requirements.txt' for item in files):
+                try:
+                    response = _request('GET', endpoint + '/requirements.txt?ref=' + quote(branch, safe=''),
+                                        token=get_user_token(request.user))
+                    if (isinstance(response, dict) and response.get('encoding') == 'base64' and
+                            len(response.get('content', '')) <= 90000):
+                        raw = base64.b64decode(response['content'])
+                        if len(raw) <= 65536:
+                            import re
+                            python_frameworks = [name for name in ('flask', 'fastapi', 'django') if re.search(
+                                r'(?im)^\s*' + name + r'(?:\s*[=<>~!\[;@]|\s*$)', raw.decode('utf-8', errors='replace'))]
+                except Exception:
+                    # Optional hint; do not break directory browsing on a missing preview.
+                    pass
             preview_names = {'app.py', 'main.py', 'settings.py', 'config.py', 'pyproject.toml',
                 'application.properties', 'application.yml', 'application.yaml',
                 'pom.xml', 'build.gradle', 'build.gradle.kts', 'composer.json'}
@@ -260,7 +275,7 @@ class GitHubDirectoriesAPIView(APIView):
                     if storage_guard['detected']:
                         break
             return api_success({'directories': directories, 'files': files, 'package': package,
-                                'storage_guard': storage_guard, 'path': folder},
+                                'storage_guard': storage_guard, 'python_frameworks': python_frameworks, 'path': folder},
                                'Arborescence GitHub et avertissement de stockage éventuel.')
         except Exception as exc:
             return handle_error(exc, 'github_directories')

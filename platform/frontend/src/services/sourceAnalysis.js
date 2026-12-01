@@ -14,7 +14,7 @@ export const SERVER_PROFILES = Object.freeze({
 })
 export const BACKEND_PROFILES = Object.freeze(Object.values(SERVER_PROFILES))
 
-export function detectSource(files, packageJson = null) {
+export function detectSource(files, packageJson = null, pythonFrameworks = null) {
   const names = new Set((files || []).filter(f => f.type === 'file').map(f => String(f.name).toLowerCase()))
   const directories = new Set((files || []).filter(f => f.type === 'dir').map(f => String(f.name).toLowerCase()))
   const scripts = packageJson?.scripts || {}
@@ -34,7 +34,7 @@ export function detectSource(files, packageJson = null) {
     build = { installCommand: 'pip install -r requirements.txt', startCommand: 'gunicorn projet.wsgi:application', testCommand: 'python manage.py test' }
     confidence = 'high'
   } else if (has('requirements.txt')) {
-    runtime = 'Python'; framework = has('main.py') ? 'FastAPI' : has('app.py') ? 'Flask' : has('wsgi.py') ? 'Python WSGI' : 'Python'
+    runtime = 'Python'; framework = pythonFrameworks?.includes('flask') && !pythonFrameworks?.includes('fastapi') ? 'Flask' : pythonFrameworks?.includes('fastapi') && !pythonFrameworks?.includes('flask') ? 'FastAPI' : has('main.py') ? 'FastAPI' : has('app.py') ? 'Flask' : has('wsgi.py') ? 'Python WSGI' : 'Python'
     applicationType = 'service'; confidence = 'medium'
     build = { installCommand: 'pip install -r requirements.txt', startCommand: framework === 'FastAPI' ? 'uvicorn main:app' : 'gunicorn app:app' }
   } else if (has('artisan') && has('composer.json')) {
@@ -75,7 +75,7 @@ export function frontendProfile(analysis) {
   if (SERVER_PROFILES[analysis.framework]) return SERVER_PROFILES[analysis.framework]
   if (analysis.framework === 'HTML / CSS / JavaScript') return 'html'
   if (analysis.framework === 'Next.js') return 'next_server'
-  if (analysis.isVite && analysis.applicationType === 'static' && ['React', 'Vue', 'Svelte'].includes(analysis.framework)) return 'vite'
+  if (analysis.isVite && analysis.applicationType === 'static' && ['React', 'Vue', 'Svelte', 'Node.js'].includes(analysis.framework)) return 'vite'
   if (['React', 'Vue'].includes(analysis.framework) && analysis.build?.buildCommand) return 'npm_static'
   return ''
 }

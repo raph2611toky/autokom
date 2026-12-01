@@ -28,7 +28,7 @@ from apps.deployments.runs.services import (
     DeploymentConflict,
 )
 
-FRONT_PROFILES = {'vite', 'npm_static', 'html', 'next_export', 'next_server'}
+FRONT_PROFILES = {'vite', 'npm_static', 'html', 'next_export', 'next_server'} | set(BACKEND_RUNTIMES)
 ENV_KEY = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,159}$')
 PUBLIC_PREFIXES = ('VITE_', 'REACT_APP_', 'VUE_APP_', 'NEXT_PUBLIC_')
 DANGEROUS_KEYS = ('PASSWORD', 'SECRET', 'TOKEN', 'PRIVATE_KEY', 'API_KEY', 'DATABASE_URL', 'REDIS_URL')
@@ -36,6 +36,10 @@ MANAGED_KEY = re.compile(r'^[A-Z][A-Z0-9_]{0,99}$')
 
 
 def _frontend_api_key(profile):
+    if profile == 'html':
+        return ''
+    if profile.startswith(('python_', 'node_', 'java_', 'php_')):
+        return 'API_URL'
     prefix = ('NEXT_PUBLIC_' if profile.startswith('next_') else
               'REACT_APP_' if profile == 'npm_static' else 'VITE_')
     return prefix + 'API_URL'
@@ -43,6 +47,19 @@ def _frontend_api_key(profile):
 
 def _valid_managed_name(name):
     return (bool(MANAGED_KEY.fullmatch(name)) and not name.startswith(('AUTOKOM_', 'DOCKER_')))
+
+
+def _valid_server_frontend_key(name):
+    return (bool(MANAGED_KEY.fullmatch(name)) and
+            not re.search(r'SECRET|PASSWORD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|SESSION|AUTH_KEY|DATABASE_URL|REDIS_URL', name) and
+            not re.match(r'^(AUTOKOM_|DOCKER_|LD_|DYLD_|PYTHON|JAVA_|JDK_|NODE_|PHP_|GUNICORN_|UVICORN_|FLASK_|DJANGO_)', name) and
+            name not in {'PATH', 'HOME', 'PORT', 'USER', 'SHELL', 'ENV', 'BASH_ENV', 'IFS', 'CLASSPATH', 'BACKEND_INTERNAL_URL'})
+
+
+def _valid_api_path(value):
+    return (isinstance(value, str) and len(value) <= 128 and
+            (value == '' or bool(re.fullmatch(r'/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*', value))) and
+            not any(part in ('.', '..') for part in value.split('/')))
 
 
 class StackComponentSerializer(serializers.Serializer):
@@ -58,6 +75,7 @@ class StackComponentSerializer(serializers.Serializer):
     variables = serializers.DictField(child=serializers.CharField(allow_blank=True, max_length=32768), required=False)
     secrets = serializers.DictField(child=serializers.CharField(allow_blank=False, max_length=10000), required=False, write_only=True)
     api_env_key = serializers.CharField(max_length=100, allow_blank=True, default='', required=False)
+    api_env_path = serializers.CharField(max_length=128, allow_blank=True, default='/api', required=False)
     origin_env_key = serializers.CharField(max_length=100, allow_blank=True, default='', required=False)
 
     def validate_hostname(self, value):
@@ -92,14 +110,14 @@ class StackComponentSerializer(serializers.Serializer):
             'next_server': {'', 'build', '.next'},
             'next_export': {'', 'build', 'out'},
             'html': {'', 'build'},
-        }[profile] if kind == 'frontend' else {'', 'build'})
+        }[profile] if kind == 'frontend' and profile not in BACKEND_RUNTIMES else {'', 'build'})
         if attrs['output_directory'] not in compatible_outputs:
             raise serializers.ValidationError({'output_directory': 'Dossier incompatible avec la recette sélectionnée.'})
         values, secrets_dict = attrs.get('variables', {}), attrs.get('secrets', {})
         if len(values) + len(secrets_dict) > 50 or set(values) & set(secrets_dict):
             raise serializers.ValidationError('Variables dupliquées ou trop nombreuses.')
         reserved = ({'PORT', 'FRONTEND_ORIGIN', 'NODE_ENV', 'BACKEND_INTERNAL_URL'} if kind == 'backend'
-                    else {'VITE_API_URL', 'REACT_APP_API_URL', 'VUE_APP_API_URL', 'NEXT_PUBLIC_API_URL'})
+                    else {'VITE_API_URL', 'REACT_APP_API_URL', 'VUE_APP_API_URL', 'NEXT_PUBLIC_API_URL', 'API_URL', 'BACKEND_INTERNAL_URL', 'PORT'})
         if reserved.intersection(values) or reserved.intersection(secrets_dict):
             raise serializers.ValidationError({'variables': 'Variable gérée automatiquement par AUTOKOM : ne pas la modifier.'})
         # Only the name is chosen by the user; the value always comes from the
@@ -108,12 +126,24 @@ class StackComponentSerializer(serializers.Serializer):
             generated = attrs.get('api_env_key') or _frontend_api_key(profile)
             allowed = (('NEXT_PUBLIC_',) if profile.startswith('next_') else
                        ('REACT_APP_', 'VUE_APP_', 'VITE_') if profile == 'npm_static' else ('VITE_',))
-            if (not _valid_managed_name(generated) or
+            if profile == 'html':
+                # Plain HTML has no environment-variable build/runtime substitution.
+                generated = ''
+                if values or secrets_dict:
+                    raise serializers.ValidationError({'variables': 'Le profil HTML statique ne lit pas les variables d’environnement.'})
+            elif profile in BACKEND_RUNTIMES:
+                if (not _valid_server_frontend_key(generated) or
+                        not re.search(r'URL|URI|ENDPOINT|HOST|ORIGIN|API', generated)):
+                    raise serializers.ValidationError({'api_env_key': 'Nom de variable URL serveur invalide.'})
+            elif (not _valid_managed_name(generated) or
                     not any(generated.startswith(prefix) and len(generated) > len(prefix) for prefix in allowed) or
                     any(marker in generated for marker in ('SECRET', 'PASSWORD', 'TOKEN', 'PRIVATE', 'CREDENTIAL',
-                                                            'API_KEY', 'ACCESS_KEY', 'SESSION', 'AUTH_KEY'))):
+                                                            'API_KEY', 'ACCESS_KEY', 'SESSION', 'AUTH_KEY', 'DATABASE_URL', 'REDIS_URL'))):
                 raise serializers.ValidationError({'api_env_key': 'Nom de variable publique invalide pour ce profil.'})
             attrs['api_env_key'] = generated
+            if not _valid_api_path(attrs.get('api_env_path', '/api')):
+                raise serializers.ValidationError({'api_env_path': 'Chemin d’API invalide.'})
+            attrs.setdefault('api_env_path', '/api')
         else:
             generated = attrs.get('origin_env_key') or 'FRONTEND_ORIGIN'
             if (not _valid_managed_name(generated) or generated in reserved - {'FRONTEND_ORIGIN'} or
@@ -127,9 +157,12 @@ class StackComponentSerializer(serializers.Serializer):
                 raise serializers.ValidationError({'variables': 'Nom de variable réservé ou invalide.'})
             if '\x00' in value or '\n' in value or '\r' in value:
                 raise serializers.ValidationError({'variables': 'Une valeur par ligne est obligatoire.'})
-            if kind == 'frontend' and (not name.startswith(PUBLIC_PREFIXES) or
-                                       any(marker in name.upper() for marker in DANGEROUS_KEYS)):
-                raise serializers.ValidationError({'variables': 'Le frontend n’accepte que des variables publiques non sensibles.'})
+            if kind == 'frontend':
+                valid = (_valid_server_frontend_key(name) if profile in BACKEND_RUNTIMES else
+                         _valid_managed_name(name) and any(name.startswith(prefix) and len(name) > len(prefix) for prefix in allowed) and
+                         not any(marker in name for marker in ('SECRET', 'PASSWORD', 'TOKEN', 'PRIVATE', 'CREDENTIAL', 'API_KEY', 'ACCESS_KEY', 'SESSION', 'AUTH_KEY', 'DATABASE_URL', 'REDIS_URL')))
+                if not valid:
+                    raise serializers.ValidationError({'variables': 'Variable frontend non autorisée pour ce profil.'})
             if kind == 'backend' and name in values and any(marker in name.upper() for marker in DANGEROUS_KEYS):
                 raise serializers.ValidationError({'variables': 'Utilisez le champ secret chiffré pour cette variable.'})
         if kind == 'frontend' and secrets_dict:
@@ -168,16 +201,16 @@ def _component_config(env, user, data, kind, *, high_availability_requested=Fals
     cfg.branch = data['branch']
     cfg.root_directory = data['root_directory']
     cfg.mode = 'DEVOPS'
-    # Only the opt-in stack backend listens on 8000. Legacy services stay on 8080.
-    cfg.internal_port = 8000 if kind == 'backend' else 8080
+    # Server recipes use the same approved port regardless of their role.
+    cfg.internal_port = 8000 if profile in BACKEND_RUNTIMES else 8080
     cfg.healthcheck_path = data['healthcheck']
     cfg.auto_deploy = False  # Stack pushes are coordinated, never standalone.
     cfg.high_availability_requested = high_availability_requested
     cfg.auto_deploy_branch = ''
     cfg.settings = {'frontend_profile': profile, 'stack_hostname': data['hostname'],
-                    **({'stack_api_env_key': data['api_env_key']} if kind == 'frontend'
+                    **({'stack_api_env_key': data['api_env_key'], 'stack_api_env_path': data.get('api_env_path', '/api')} if kind == 'frontend'
                        else {'stack_origin_env_key': data['origin_env_key']})}
-    if kind == 'frontend':
+    if kind == 'frontend' and profile not in BACKEND_RUNTIMES:
         cfg.runtime_type = 'NODE' if profile == 'next_server' else 'STATIC'
         cfg.build_method = 'AUTO' if profile == 'next_server' else 'STATIC'
         cfg.output_directory = (data.get('output_directory', 'build') if profile == 'npm_static'
@@ -203,8 +236,10 @@ def _sync_variables(project, env, data, kind, *, api_url, previous_managed_key=N
     values = dict(data.get('variables', {}))
     if kind == 'frontend':
         generated_key = data['api_env_key']
-        # Always point at the public HTTPS backend, never an internal Docker IP.
-        values[generated_key] = 'https://' + api_url + '/api'
+        # Store the stable public HTTPS URL. For server-rendered frontends, the
+        # broker substitutes the private release-specific address at runtime.
+        if generated_key:
+            values[generated_key] = 'https://' + api_url + data.get('api_env_path', '/api')
     else:
         # PORT is immutable even if an imported .env tries to override it.
         generated_key = data['origin_env_key']
@@ -277,6 +312,9 @@ def stack_summary(stack):
                      'api_env_key': ((fcfg.settings or {}).get('stack_api_env_key') or
                                      _frontend_api_key((fcfg.settings or {}).get('frontend_profile', '')))
                                     if fcfg else '',
+                     'api_env_path': (fcfg.settings or {}).get('stack_api_env_path', '/api') if fcfg else '/api',
+                     'output_directory': fcfg.output_directory if fcfg else '',
+                     'healthcheck': fcfg.healthcheck_path if fcfg else '/',
                      'domain': fdomain.hostname if fdomain else '',
                      'verification': domain_summary(fdomain, include_challenge=True).get('verification') if fdomain else None,
                      'variables': fvars},
@@ -284,6 +322,7 @@ def stack_summary(stack):
                     'branch': bcfg.branch if bcfg else '', 'root_directory': bcfg.root_directory if bcfg else '',
                     'profile': (bcfg.settings or {}).get('frontend_profile') if bcfg else '',
                     'origin_env_key': (bcfg.settings or {}).get('stack_origin_env_key', 'FRONTEND_ORIGIN') if bcfg else '',
+                    'healthcheck': bcfg.healthcheck_path if bcfg else '/',
                     'domain': bdomain.hostname if bdomain else '',
                     'verification': domain_summary(bdomain, include_challenge=True).get('verification') if bdomain else None,
                     'internal_port': bcfg.internal_port if bcfg else 8080, 'variables': bvars, 'secret_names': bsecrets},
@@ -294,12 +333,21 @@ def stack_summary(stack):
     }
 
 
-def _primary_service_is_backend(environment):
+def _primary_service_is_backend(environment, frontend=None, backend=None):
     """Detect the legacy service kind without trusting an incoming browser flag."""
     previous = (DeploymentConfig.objects.filter(environment=environment, is_draft=False)
                 .order_by('-version').first())
     if previous is None:
         return False
+    # Explicitly matching the old source to exactly one new role is stronger
+    # than a framework-based guess. Never move old frontend secrets to backend
+    # merely because both services use a server recipe.
+    if frontend is not None and backend is not None:
+        source = (previous.branch, previous.root_directory.rstrip('/').removeprefix('./'))
+        def matches(data):
+            return source == (data['branch'], data['root_directory'].rstrip('/').removeprefix('./'))
+        if matches(frontend) != matches(backend):
+            return matches(backend)
     profile = (previous.settings or {}).get('frontend_profile', '')
     if profile:
         return profile in BACKEND_RUNTIMES
@@ -368,7 +416,7 @@ def configure_stack(user, project_id, attrs):
             backend_env = Environment.objects.create(project=project, name='Backend · Production',
                                                      slug='backend-production', kind='PRODUCTION')
             free_entitlement(backend_env)
-            if _primary_service_is_backend(frontend_env):
+            if _primary_service_is_backend(frontend_env, attrs['frontend'], attrs['backend']):
                 # A backend-only project is becoming a pair. Preserve its
                 # existing encrypted environment secrets and plain variables
                 # in the new backend environment, without ever exposing them

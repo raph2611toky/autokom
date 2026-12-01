@@ -21,10 +21,11 @@ class SerializerError(Exception):
     pass
 
 
-def validate_component(kind, profile, output):
+def validate_component(kind, profile, output, **kwargs):
     scope = {
-        'FRONT_PROFILES': {'vite','npm_static','html','next_server','next_export'},
-        'BACKEND_RUNTIMES': {'node_express':'NODE','python_fastapi':'PYTHON'},
+        're': re,
+        'FRONT_PROFILES': {'vite','npm_static','html','next_server','next_export','python_fastapi','python_flask','node_express'},
+        'BACKEND_RUNTIMES': {'node_express':'NODE','python_fastapi':'PYTHON','python_flask':'PYTHON'},
         'MANAGED_KEY': re.compile(r'^[A-Z][A-Z0-9_]{0,99}$'),
         'ENV_KEY': re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,159}$'),
         'PUBLIC_PREFIXES': ('VITE_','REACT_APP_','VUE_APP_','NEXT_PUBLIC_'),
@@ -32,10 +33,10 @@ def validate_component(kind, profile, output):
         'serializers': types.SimpleNamespace(ValidationError=SerializerError),
     }
     functions = [node for node in TREE.body if isinstance(node, ast.FunctionDef)
-                 and node.name in ('_valid_managed_name','_frontend_api_key')]
+                 and node.name in ('_valid_managed_name','_frontend_api_key','_valid_api_path','_valid_server_frontend_key')]
     scope_module=ast.fix_missing_locations(ast.Module(body=[*functions,VALIDATE],type_ignores=[]))
     exec(compile(scope_module,str(SOURCE),'exec'),scope)
-    attrs={'profile':profile, 'output_directory':output, 'variables':{}, 'secrets':{}}
+    attrs={'profile':profile, 'output_directory':output, 'variables':{}, 'secrets':{}, **kwargs}
     return scope['validate'](types.SimpleNamespace(context={'kind':kind}),attrs)
 
 
@@ -63,10 +64,27 @@ class NextStackOutputTests(unittest.TestCase):
         cases=[('frontend','npm_static','dist'),('frontend','npm_static','build'),
                ('frontend','next_export','out'),('frontend','next_export',''),
                ('frontend','vite','dist'),('frontend','html',''),
-               ('backend','node_express',''),('backend','node_express','build')]
+               ('backend','node_express',''),('backend','node_express','build'),('frontend','python_flask',''),('frontend','node_express','')]
         for kind,profile,output in cases:
             with self.subTest(profile=profile,output=output):
                 self.assertEqual(validate_component(kind,profile,output)['output_directory'],output)
+
+    def test_server_frontend_runtime_keys_and_paths(self):
+        result = validate_component('frontend','python_flask','', api_env_key='BACKEND_URL', api_env_path='/v1', variables={'APP_MODE':'production'})
+        self.assertEqual(result['api_env_key'], 'BACKEND_URL')
+        self.assertEqual(result['api_env_path'], '/v1')
+        self.assertEqual(validate_component('frontend','python_flask','')['api_env_key'], 'API_URL')
+        for name in ('DOCKER_HOST', 'API_TOKEN', 'PATH', 'BACKEND_INTERNAL_URL', 'LD_API_URL'):
+            with self.subTest(name=name), self.assertRaises(SerializerError):
+                validate_component('frontend','python_flask','',api_env_key=name)
+        for path in ('//other', '/api/../x', '/x?q=y', 'https://example.com'):
+            with self.subTest(path=path), self.assertRaises(SerializerError):
+                validate_component('frontend','python_flask','',api_env_path=path)
+        with self.assertRaises(SerializerError):
+            validate_component('frontend','python_flask','', variables={'DATABASE_URL':'secret'})
+        with self.assertRaises(SerializerError):
+            validate_component('frontend','vite','dist',variables={'REACT_APP_TITLE':'wrong profile'})
+        self.assertEqual(validate_component('frontend','html','')['api_env_key'], '')
 
     def test_serializer_accepts_legacy_options_before_validation(self):
         entry=next(n for n in SERIALIZER.body if isinstance(n,ast.Assign)

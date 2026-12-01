@@ -494,6 +494,19 @@ def _docker_deploy_inner(params):
         if 'BACKEND_INTERNAL_URL' in variables:
             raise BrokerError('AUTOKOM_STACK_RESERVED_VARIABLE')
         variables['BACKEND_INTERNAL_URL'] = 'http://' + backend_alias + ':' + str(back_state.get('internal_port', 8080))
+        api_key = params.get('stack_frontend_api_key')
+        if api_key is not None:
+            api_path = params.get('stack_frontend_api_path', '/api')
+            if (not isinstance(api_key, str) or not re.fullmatch(r'[A-Z][A-Z0-9_]{0,99}', api_key) or
+                    not re.search(r'URL|URI|ENDPOINT|HOST|ORIGIN|API', api_key) or
+                    re.search(r'SECRET|PASSWORD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|SESSION|AUTH_KEY|DATABASE_URL|REDIS_URL', api_key) or
+                    re.match(r'^(AUTOKOM_|DOCKER_|LD_|DYLD_|PYTHON|JAVA_|JDK_|NODE_|PHP_|GUNICORN_|UVICORN_|FLASK_|DJANGO_)', api_key) or
+                    api_key in {'PATH','HOME','PORT','USER','SHELL','ENV','BASH_ENV','IFS','CLASSPATH','BACKEND_INTERNAL_URL'} or
+                    not isinstance(api_path, str) or len(api_path) > 128 or
+                    (api_path and not re.fullmatch(r'/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*', api_path)) or
+                    any(part in ('.', '..') for part in api_path.split('/'))):
+                raise BrokerError('AUTOKOM_STACK_FRONTEND_API_INVALID')
+            variables[api_key] = variables['BACKEND_INTERNAL_URL'] + api_path
     envfile=_env_file(environment,rid,variables)
     # Customer processes run as UID 10001, without extra capabilities, mounts or Docker socket.
     argv=['docker','run','-d','--name',name,'--network',network]

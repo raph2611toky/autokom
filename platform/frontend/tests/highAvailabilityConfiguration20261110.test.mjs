@@ -42,5 +42,5 @@ test('édition : ancienne demande HA masquée en mode mono-serveur',()=>{
 test('le formulaire stack transmet au backend une demande explicite sans créer de répliques locales',()=>{
   const source=readFileSync(new URL('../src/pages/StackDeploy.jsx', import.meta.url),'utf8')
   assert.match(source,/high_availability_requested:false/)
-  assert.match(source,/Haute disponibilité temporairement suspendue/)
+  assert.doesNotMatch(source,/Haute disponibilité temporairement suspendue/)
 })

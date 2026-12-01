@@ -45,5 +45,5 @@ test('Les notifications principale et .env ont une croix accessible et ne modifi
   assert.match(page,/aria-label="Fermer l’erreur \.env" onClick=\{\(\)=>setError\(''\)\}/)
   assert.match(page,/\{error && <div className="feedback error ak-stack-dismissible" role="alert">/)
   assert.match(style,/\.ak-stack-dismiss:focus-visible/)
-  assert.match(page,/const ready = readySource && hosts\.valid/)
+  assert.match(page,/const ready = readySource && validRows && hosts\.valid/)
 })

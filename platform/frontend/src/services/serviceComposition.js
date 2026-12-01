@@ -17,6 +17,8 @@ export function sourceIsSubdirectory(path = '') {
 export function companionSuggestion({ analysis, selectedProfile = '', sourcePath = '', isEditing = false, status = '' } = {}) {
   if (status !== 'ready' || analysis?.confidence === 'low') return null
   if (!isEditing && !sourceIsSubdirectory(sourcePath)) return null
-  const kind = detectedServiceKind(analysis, selectedProfile)
+  const detected = detectedServiceKind(analysis, selectedProfile)
+  const folder = String(sourcePath).replace(/\/$/, '').split('/').pop()?.toLowerCase()
+  const kind = detected === 'backend' && ['frontend','front','web','client','ui'].includes(folder) ? 'frontend' : detected
   return kind === 'frontend' ? 'backend' : kind === 'backend' ? 'frontend' : null
 }

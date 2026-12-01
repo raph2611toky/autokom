@@ -72,6 +72,14 @@ class ManagedEnvContractTests(unittest.TestCase):
         self.assertNotIn('NEXT_PUBLIC_API_URL',variables.data)
         self.assertEqual(variables.data['NEXT_PUBLIC_TITLE'].value,'App')
 
+    def test_runtime_frontend_custom_api_path_and_html(self):
+        sync=self.scope['_sync_variables']
+        sync(None,'env',{'profile':'python_flask','api_env_key':'API_URL','api_env_path':'/v1','variables':{}},'frontend',api_url='api.example.org')
+        self.assertEqual(FakeEnvironmentVariable.objects.data['API_URL'].value,'https://api.example.org/v1')
+        sync(None,'env',{'profile':'html','api_env_key':'','variables':{}},'frontend',api_url='api.example.org',previous_managed_key='API_URL')
+        self.assertNotIn('API_URL',FakeEnvironmentVariable.objects.data)
+        self.assertNotIn('',FakeEnvironmentVariable.objects.data)
+
     def test_existing_plain_variables_untouched_on_origin_rename(self):
         variables=FakeEnvironmentVariable.objects
         variables.data['APP_MODE']=MemoryValue('APP_MODE','release')

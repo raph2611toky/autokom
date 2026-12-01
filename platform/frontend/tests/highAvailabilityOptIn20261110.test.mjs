@@ -22,9 +22,9 @@ test('le mode mono-serveur neutralise toute demande HA, même héritée', () => 
   assert.equal(toBackendConfiguration({...form,...planToDeployment('pro'),highAvailability:true}).high_availability_requested,false)
 })
 
-test('UX : la HA est annoncée comme temporairement suspendue sans option de sélection', () => {
-  assert.match(frontend, /serveur principal uniquement/)
-  assert.match(frontend, /haute disponibilité est temporairement suspendue/i)
+test('UX : la HA est masquée sans option de sélection', () => {
+  assert.doesNotMatch(frontend, /serveur principal uniquement/)
+  assert.doesNotMatch(frontend, /haute disponibilité est temporairement suspendue/i)
   assert.doesNotMatch(frontend, /Haute disponibilité \(facultative\)/)
   assert.doesNotMatch(frontend, /checked=\{Boolean\(form.highAvailability\)\}/)
 })

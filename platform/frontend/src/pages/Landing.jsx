@@ -334,7 +334,7 @@ export default function Landing({ navigate, theme, onToggleTheme }) {
                 <div className="lp-price-card-head"><span>{plan.name}</span><span className="lp-price-label">{plan.id === 'free' ? 'Gratuit' : 'Par mois'}</span></div>
                 <div className="lp-price-value">{formatAr(plan.monthly)}<small> / mois</small></div>
                 <p>{plan.tagline}</p>
-                <div className="lp-price-features">{[plan.servers, ...plan.benefits.slice(0,3)].map(benefit => <span key={benefit}><Check size={17}/>{benefit}</span>)}</div>
+                <div className="lp-price-features">{plan.benefits.slice(0,3).map(benefit => <span key={benefit}><Check size={17}/>{benefit}</span>)}</div>
                 <button type="button" className={`lp-price-button ${plan.highlighted ? 'lp-price-button-primary' : ''}`} onClick={() => { rememberPlan(plan.id); navigate('/deploy') }}>{plan.cta}<ArrowUpRight size={18}/></button>
               </article>)}
             </div>
