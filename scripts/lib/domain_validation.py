@@ -8,12 +8,19 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import socket
 import subprocess
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 METADATA = 'http://169.254.169.254/latest/'
+
+# Operator-provided public IPv4 for hosts without a cloud metadata service
+# (Contabo, OVH, bare-metal...). Environment override first, then runtime.env.
+PUBLIC_IPV4_ENV = 'AUTOKOM_PUBLIC_IPV4'
+RUNTIME_ENV = Path('/etc/autokom/secrets/runtime.env')
 
 
 class DomainRoutingError(ValueError):
@@ -70,14 +77,55 @@ def gcp_public_ipv4(*, timeout=1.5):
         return None
 
 
-def instance_public_ipv4(*, gcp=gcp_public_ipv4, ec2=ec2_public_ipv4):
-    """Return (provider, external IP) without falling back to ifconfig.me."""
+def configured_public_ipv4(*, env_var=PUBLIC_IPV4_ENV, runtime=RUNTIME_ENV):
+    """Explicit public IPv4 set by the operator, for hosts without cloud metadata.
+
+    Checked only as a fallback when neither GCP nor AWS metadata answers. Source
+    order: the AUTOKOM_PUBLIC_IPV4 environment variable, then AUTOKOM_INGRESS_IPV4
+    in /etc/autokom/secrets/runtime.env. The value must be a routable public IPv4;
+    any missing, malformed or non-global value is ignored (returns None), so this
+    never weakens the checks on a real GCP/AWS instance.
+    """
+    candidates = []
+    value = os.environ.get(env_var, '').strip()
+    if value:
+        candidates.append(value)
+    try:
+        for line in runtime.read_text(encoding='utf-8').splitlines():
+            stripped = line.strip()
+            if stripped.startswith('AUTOKOM_INGRESS_IPV4'):
+                _, _, raw = stripped.partition('=')
+                candidates.append(raw.strip().strip('"').strip("'"))
+                break
+    except OSError:
+        pass
+    for candidate in candidates:
+        try:
+            ip = ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        if ip.version == 4 and ip.is_global:
+            return str(ip)
+    return None
+
+
+def instance_public_ipv4(*, gcp=gcp_public_ipv4, ec2=ec2_public_ipv4,
+                         configured=configured_public_ipv4):
+    """Return (provider, external IP) without falling back to ifconfig.me.
+
+    Cloud metadata first (GCP, then AWS). On a non-cloud host, an operator-set
+    public IPv4 (configured_public_ipv4) is used as an explicit fallback so the
+    DNS/HTTPS checks also work on providers like Contabo.
+    """
     gcp_ip = gcp()
     if gcp_ip:
         return 'GCP', gcp_ip
     ec2_ip = ec2()
     if ec2_ip:
         return 'AWS', ec2_ip
+    static_ip = configured()
+    if static_ip:
+        return 'statique', static_ip
     return None, None
 
 
@@ -129,8 +177,9 @@ def check_direct_instance_domain(domain, *, expected_ipv4=None,
         current = str(manual)
     if not current:
         raise DomainRoutingError('IP publique de l’instance indisponible via GCP metadata / AWS IMDSv2. '
-                                 'Renseigner --public-ip uniquement pour une IP directement attachée '
-                                 'à la VM ; un ALB/CDN exige un déploiement dédié.')
+                                 'Sur un hôte hors cloud (Contabo, OVH, bare-metal), renseigner '
+                                 'AUTOKOM_INGRESS_IPV4 dans /etc/autokom/secrets/runtime.env '
+                                 '(ou la variable AUTOKOM_PUBLIC_IPV4). Un ALB/CDN exige un déploiement dédié.')
     ips = resolved_addresses(domain, resolver=resolver)
     ipv4 = {x for x in ips if ipaddress.ip_address(x).version == 4}
     ipv6 = {x for x in ips if ipaddress.ip_address(x).version == 6}

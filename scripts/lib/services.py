@@ -836,23 +836,20 @@ def configure_jenkins_listen(options):
     say('Jenkins : service actif, port 8080 non exposé publiquement', '✓')
 
 def gcp_public_ipv4():
-    """Detect the VM's real inbound NAT IPv4; never infer it from outgoing curl."""
-    url = ('http://metadata.google.internal/computeMetadata/v1/instance/'
-           'network-interfaces/0/access-configs/0/external-ip')
-    req = urllib.request.Request(url, headers={'Metadata-Flavor': 'Google'})
-    # Do not pass cloud metadata through any configured HTTP proxy.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        with opener.open(req, timeout=2) as response:
-            if response.headers.get('Metadata-Flavor') != 'Google':
-                raise ValueError('Réponse du serveur de métadonnées non authentifiée')
-            candidate = response.read(64).decode('ascii').strip()
-            ip = ipaddress.IPv4Address(candidate)
-            if not ip.is_global:
-                raise ValueError('IPv4 externe non publique')
-            return str(ip)
-    except (OSError, ValueError, UnicodeError) as exc:
-        raise RuntimeError('GCP : impossible de vérifier l’IPv4 publique de cette instance ; DNS non modifié.') from exc
+    """Detect the VM's real inbound public IPv4; never infer it from outgoing curl.
+
+    Cloud metadata first (GCP, then AWS), then an operator-set public IPv4
+    (AUTOKOM_INGRESS_IPV4 in runtime.env, or AUTOKOM_PUBLIC_IPV4) for hosts
+    without a metadata service. Shares the single detection path in
+    domain_validation so cloud and non-cloud hosts stay consistent.
+    """
+    from domain_validation import instance_public_ipv4
+    _provider, ip = instance_public_ipv4()
+    if not ip:
+        raise RuntimeError('IPv4 publique introuvable : ni métadonnées GCP/AWS, '
+                           'ni AUTOKOM_INGRESS_IPV4 dans /etc/autokom/secrets/runtime.env '
+                           '(ou AUTOKOM_PUBLIC_IPV4) ; DNS non modifié.')
+    return ip
 
 
 def sync_cloudflare_jenkins_domain(domain):
@@ -883,7 +880,7 @@ def sync_cloudflare_jenkins_domain(domain):
             say(f'{domain} : hors zone Cloudflare {zone} ; DNS externe conservé.', '›')
             return None
         ip = gcp_public_ipv4()
-        say(f'Cloudflare : IPv4 publique GCP détectée : {ip}')
+        say(f'Cloudflare : IPv4 publique détectée : {ip}')
         installation_event('cloudflare:jenkins', 'running')
         outcome = Cloudflare(conf).ensure_jenkins_a(zone, domain, ip)
         installation_event('cloudflare:jenkins', 'succeeded', detail=outcome)
