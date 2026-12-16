@@ -662,6 +662,8 @@ Une phase Jenkins interrompue reste à terminer, même si le paquet est install�
     subcommand('status', help='État synthétique des composants', epilog='Exemple : autokom status')
     subcommand('recover', help='Réparer Loki/Alloy, intégrer Grafana et activer le frontend HTTPS',
                epilog='Exemple : sudo autokom recover --check puis --apply')
+    subcommand('fix-runtime', help='Réconcilier le runtime en temps réel et neutraliser l’affichage AUTOKOM (dashboards, cibles, datasource)',
+               epilog='Exemples : autokom fix-runtime --check  ·  sudo autokom fix-runtime --apply --deep')
     subcommand('check', help='Audit complet (équivalent script verify/stack.py)', epilog='Exemple : sudo autokom check')
     subcommand('config', help='Voir les ports, URLs et domaines, sans secrets', epilog='Exemple : autokom config')
     c = subcommand('configure', help='Configuration interactive ciblée (expert)',
@@ -781,6 +783,7 @@ def main(argv=None):
             (cmd in ('update','configure') and '--check' not in arguments) or
             (cmd=='devsecops' and arguments[1:2]==['apply']) or
             (cmd=='recover' and '--apply' in arguments) or
+            (cmd=='fix-runtime' and '--apply' in arguments) or
             (cmd=='app' and any(flag in arguments[1:] for flag in ('--mode-test','--mode-prod'))) or
             (cmd=='app' and len(arguments)>1 and arguments[1] in ('setup','deploy') and '--check' not in arguments) or
             (cmd=='install' and '--check' not in arguments) or
@@ -816,6 +819,10 @@ def main(argv=None):
         from autokom_recover import main as recover_main, RecoverError
         try:return recover_main(arguments[1:])
         except RecoverError as exc:raise CLIError(str(exc)) from exc
+    if arguments and arguments[0] == 'fix-runtime':
+        from autokom_fix_runtime import main as fix_runtime_main, FixRuntimeError
+        try:return fix_runtime_main(arguments[1:])
+        except FixRuntimeError as exc:raise CLIError(str(exc)) from exc
     if arguments and arguments[0] == 'apps':
         from autokom_apps_inventory import main as apps_main, InventoryError
         try:
