@@ -198,23 +198,6 @@ def plan_dashboards(brand, deep, prom_text, alloy_texts):
     return changes
 
 
-# --- Datasource Grafana (affichage du nom) -----------------------------------
-def plan_datasource(brand):
-    if not GRAFANA_DS.is_file():
-        return []
-    text = GRAFANA_DS.read_text()
-    if not _WORD.search(text):
-        return []
-    new = re.sub(r'(?mi)^(\s*-?\s*name:\s*).*autokom.*$',
-                 lambda m: m.group(1) + f'{brand["display"]} Prometheus',
-                 text)
-    new = re.sub(r'(?m)^#.*autokom.*$',
-                 f'# Datasource Grafana {brand["display"]} — localhost only', new, flags=re.IGNORECASE)
-    if new == text:
-        return []
-    return [Change(GRAFANA_DS, {'text': new, 'notes': ['nom de datasource (UID inchangé)']})]
-
-
 # --- Realm Nginx (affichage de l'authentification) ---------------------------
 def plan_nginx(brand):
     changes = []
@@ -273,6 +256,20 @@ def _run(cmd):
         return False
 
 
+def _grafana_healthy(timeout=25):
+    import urllib.request
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:3000/api/health', timeout=3) as r:
+                if r.status == 200:
+                    return True
+        except Exception:
+            pass
+        time.sleep(1.5)
+    return False
+
+
 def validate_and_reload(touched, deep):
     if PROM_CONFIG in touched and shutil.which('promtool'):
         if not _run(['promtool', 'check', 'config', str(PROM_CONFIG)]):
@@ -282,21 +279,28 @@ def validate_and_reload(touched, deep):
         _emit('  ! systemctl absent : rechargez Prometheus/Grafana manuellement')
         return
     if PROM_CONFIG in touched:
-        _run([systemctl, 'reload-or-restart', 'prometheus'])
-        _emit('  + Prometheus rechargé')
-    if any(p == GRAFANA_DS or GRAFANA_DASH_DIR in p.parents for p in touched):
-        _run([systemctl, 'restart', 'grafana-server'])
-        _emit('  + Grafana redémarré')
-    if deep and any('alloy' in p.name or p.suffix == '.alloy' for p in touched):
+        if _run([systemctl, 'reload-or-restart', 'prometheus']):
+            _emit('  + Prometheus rechargé')
+        else:
+            _emit('  ✗ Échec du rechargement Prometheus — vérifier journalctl -u prometheus')
+    if deep and any(p.suffix == '.alloy' for p in touched):
         if shutil.which('alloy'):
             for p in touched:
-                if p.suffix == '.alloy':
-                    _run(['alloy', 'validate', str(p)])
-        _run([systemctl, 'restart', 'alloy'])
-        _emit('  + Alloy redémarré')
+                if p.suffix == '.alloy' and not _run(['alloy', 'validate', str(p)]):
+                    raise FixRuntimeError(f'alloy validate a rejeté {p} — restaurez le .bak')
+        _emit('  + Alloy rechargé' if _run([systemctl, 'restart', 'alloy'])
+              else '  ✗ Échec du redémarrage Alloy — vérifier journalctl -u alloy')
+    if any(GRAFANA_DASH_DIR in p.parents for p in touched):
+        # restart puis contrôle réel de santé : on ne déclare pas « OK » à l'aveugle.
+        _run([systemctl, 'restart', 'grafana-server'])
+        if _grafana_healthy():
+            _emit('  + Grafana redémarré (health 200)')
+        else:
+            raise FixRuntimeError('Grafana ne répond pas après redémarrage — '
+                                  'voir journalctl -u grafana-server ; restaurez les .bak si besoin')
     if any(str(p).startswith('/etc/nginx') for p in touched):
-        if _run([systemctl, 'reload', 'nginx']):
-            _emit('  + Nginx rechargé')
+        _emit('  + Nginx rechargé' if _run([systemctl, 'reload', 'nginx'])
+              else '  ✗ Échec du rechargement Nginx — vérifier nginx -t')
 
 
 # --- Orchestration ------------------------------------------------------------
@@ -335,10 +339,13 @@ def run(argv):
 
     changes = []
     changes += plan_dashboards(brand, args.deep, prom_text, alloy_texts)
-    changes += plan_datasource(brand)
     changes += plan_nginx(brand)
     changes += plan_prometheus(brand, args.deep, prom_text, alloy_texts)
     changes += plan_alloy(brand, args.deep, alloy_targets)
+    # NOTE : le nom de la datasource Grafana est un IDENTIFIANT (Grafana apparie
+    # les datasources provisionnées par nom). Le renommer en gardant l'uid fait
+    # planter Grafana (« data source with the same uid already exists »). On n'y
+    # touche donc jamais ici : ça relève du rebrand source + re-provision.
 
     _emit(f'\n◈ Réconciliation runtime — marque « {brand["display"]} » (slug {brand["slug"]})')
     _emit(f'  Portée : {"profonde (cibles + labels)" if args.deep else "affichage seul"}'
