@@ -37,7 +37,7 @@ def claim_domain(user,project_id,environment_id,hostname,domain_type):
         suffix = settings.AUTOKOM_MANAGED_DOMAIN_SUFFIX.lower().strip('.')
         if host.count('.') != suffix.count('.') + 1:
             raise ValidationError({'hostname': 'Saisissez un seul préfixe avant auto.ikom.mg.'})
-    if host == 'pre.' + settings.AUTOKOM_MANAGED_DOMAIN_SUFFIX or host in ('backend.auto.ikom.mg','auto.ikom.mg','backend.auto.ikom.mg','auto.ikom.mg','ikom.mg','www.ikom.mg'):
+    if host == 'pre.' + settings.AUTOKOM_MANAGED_DOMAIN_SUFFIX or host in ('backend.auto.ikom.mg','auto.ikom.mg','ikom.mg','www.ikom.mg'):
         raise ValidationError({'hostname':'Nom de domaine réservé au service IKOM.'})
     with transaction.atomic():
         # Serialize all managed-host reservations for this project, across

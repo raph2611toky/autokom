@@ -723,7 +723,6 @@ Une phase Jenkins interrompue reste à terminer, même si le paquet est install�
     subcommand('runtime', help='Runtime Docker/Jenkins/socket et environnement')
     subcommand('apps', help='Inventaire des applications clientes sur le serveur local : list [-o wide|json] [--verify]')
     subcommand('app', help='Service Django AUTOKOM : setup, deploy, backend env, status, logs')
-    subcommand('domains', help='Découverte et migration progressive des domaines vers ikom.mg')
     deep = subcommand('devsecops', help='Préparer et vérifier DeepSAST')
     deep.add_argument('action', choices=('check','apply'))
     deep.add_argument('--deploy', action='store_true', help='Publier Django et React avec ces changements')
@@ -778,7 +777,6 @@ def main(argv=None):
         frontend_write = (cmd=='app' and len(arguments)>3 and arguments[1]=='frontend' and
                           arguments[2] in ('setup','deploy','rollback') and '--apply' in arguments)
         mutating=(env_edit or backend_domain_write or dns_write or frontend_write or
-            (cmd=='domains' and '--apply' in arguments) or
             (cmd=='runtime' and '--apply' in arguments) or
             (cmd in ('update','configure') and '--check' not in arguments) or
             (cmd=='devsecops' and arguments[1:2]==['apply']) or
@@ -811,10 +809,6 @@ def main(argv=None):
         from autokom_runtime_admin import main as runtime_main, SetupError
         try: return runtime_main(arguments[1:])
         except SetupError as exc: raise CLIError(str(exc)) from exc
-    if arguments and arguments[0] == 'domains':
-        from autokom_domain_migration import main as domains_main, MigrationError
-        try: return domains_main(arguments[1:])
-        except MigrationError as exc: raise CLIError(str(exc)) from exc
     if arguments and arguments[0] == 'recover':
         from autokom_recover import main as recover_main, RecoverError
         try:return recover_main(arguments[1:])
