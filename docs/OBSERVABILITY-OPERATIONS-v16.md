@@ -60,7 +60,7 @@ Prometheus → `/targets` doit montrer `jenkins`, `node` et `prometheus` en **UP
 
 **Une page de connexion n'est pas simplement un formulaire HTML.** Elle doit gérer cookies de session, CSRF, expiration, limites de tentatives, identités et accès conditionnel. AUTOKOM ne réimplémente pas ces fonctions dans Nginx.
 
-Après avoir déployé et sécurisé **Authelia**, sa page de connexion HTTPS sur un sous-domaine cohérent avec `prometheus.ik0m.tech`, et son point local `127.0.0.1:9091/api/authz/auth-request`, exécuter :
+Après avoir déployé et sécurisé **Authelia**, sa page de connexion HTTPS sur un sous-domaine cohérent avec `prometheus.ikom.mg`, et son point local `127.0.0.1:9091/api/authz/auth-request`, exécuter :
 
 ```console
 sudo autokom services prometheus auth authelia

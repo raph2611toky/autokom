@@ -54,8 +54,8 @@ class BrokerTests(unittest.TestCase):
             with self.assertRaises(broker.BrokerError):broker._check_dns('example.ikom.mg','y'*64,False)
 
     def test_managed_zone_restricted(self):
-        with patch.dict(broker.os.environ,{'AUTOKOM_INGRESS_IPV4':'56.228.86.160','AUTOKOM_MANAGED_DOMAIN_SUFFIX':'apps.auto.ik0m.tech'}),patch.object(broker,'_dig',return_value=['56.228.86.160']):
-            self.assertTrue(broker._check_dns('site.apps.auto.ik0m.tech',None,True)['verified'])
+        with patch.dict(broker.os.environ,{'AUTOKOM_INGRESS_IPV4':'56.228.86.160','AUTOKOM_MANAGED_DOMAIN_SUFFIX':'apps.auto.ikom.mg'}),patch.object(broker,'_dig',return_value=['56.228.86.160']):
+            self.assertTrue(broker._check_dns('site.apps.auto.ikom.mg',None,True)['verified'])
             with self.assertRaises(broker.BrokerError):broker._check_dns('site.attacker.com',None,True)
 
     def test_job_sync_xml_is_sandboxed(self):

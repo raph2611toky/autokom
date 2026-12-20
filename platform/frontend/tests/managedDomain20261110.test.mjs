@@ -8,6 +8,6 @@ test('only the prefix can be entered for an AUTOKOM subdomain', () => {
   assert.equal(managedDomainPrefix('portfolio.auto.ikom.mg'), 'portfolio')
   assert.throws(() => managedDomainHost('portfolio.auto.ikom.mg'), /préfixe/)
   assert.throws(() => managedDomainHost('../fraud'), /préfixe/)
-  assert.throws(() => managedDomainHost('a', 'auto.ik0m.tech'), /préfixe/)
+  assert.throws(() => managedDomainHost('a', 'auto.ikom.mg'), /préfixe/)
   assert.equal(managedDomainPrefix('portfolio.evil.example'), '')
 })

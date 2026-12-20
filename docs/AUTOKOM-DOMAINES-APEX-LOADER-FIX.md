@@ -33,8 +33,8 @@ La suppression est refusée si un CNAME Cloudflare référence encore `origin.ik
 
 ```bash
 sudo autokom update
-sudo autokom domains migrate --source dia.ik0m.tech --audit
-sudo autokom domains migrate --source dia.ik0m.tech --target dia.ikom.mg --apply
+sudo autokom domains migrate --source dia.ikom.mg --audit
+sudo autokom domains migrate --source dia.ikom.mg --target dia.ikom.mg --apply
 sudo nginx -t
 curl --noproxy '*' -Iv --resolve dia.ikom.mg:443:127.0.0.1 https://dia.ikom.mg/
 ```
@@ -43,7 +43,7 @@ Ensuite, **sur Kali** (hors du serveur AWS) :
 
 ```bash
 curl -I https://dia.ikom.mg/
-curl -I https://dia.ik0m.tech/
+curl -I https://dia.ikom.mg/
 dig @1.1.1.1 dia.ikom.mg A +short
 ```
 

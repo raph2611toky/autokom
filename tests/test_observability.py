@@ -95,26 +95,26 @@ upstream jenkins_ik0m_tech_backend {
   server 127.0.0.1:8080;
 }
 server {
-  server_name jenkins.ik0m.tech;
+  server_name jenkins.ikom.mg;
   location / {
     proxy_pass http://jenkins_ik0m_tech_backend;
   }
   listen 443 ssl;
-  ssl_certificate /etc/letsencrypt/live/jenkins.ik0m.tech/fullchain.pem;
+  ssl_certificate /etc/letsencrypt/live/jenkins.ikom.mg/fullchain.pem;
 }
 server {
   listen 80;
-  server_name jenkins.ik0m.tech;
+  server_name jenkins.ikom.mg;
   return 301 https://$host$request_uri;
 }
 """
 
     def test_existing_jenkins_vhost_harden_once(self):
-        result, did_change = o.jenkins_vhost_patch(self.JENKINS_CONF, 'jenkins.ik0m.tech')
+        result, did_change = o.jenkins_vhost_patch(self.JENKINS_CONF, 'jenkins.ikom.mg')
         self.assertTrue(did_change)
         self.assertEqual(result.count('location ^~ /prometheus/'), 1)
         self.assertLess(result.index('location ^~ /prometheus/'), result.index('location / {'))
-        result_again, did_change_again = o.jenkins_vhost_patch(result, 'jenkins.ik0m.tech')
+        result_again, did_change_again = o.jenkins_vhost_patch(result, 'jenkins.ikom.mg')
         self.assertFalse(did_change_again)
         self.assertEqual(result_again, result)
 

@@ -66,7 +66,7 @@ class ApexDNSTests(TestCase):
              patch.object(m.socket,'create_connection',return_value=nullcontext()),patch.object(m,'_assert_destination_unclaimed'),\
              patch.object(m,'_commit_nginx'),patch.object(m,'_wait_dns',return_value=True),\
              patch.object(m,'run',side_effect=fake_run),patch.object(Path,'is_file',return_value=True):
-            self.assertEqual(m.apply_one('dia.ik0m.tech',{'supported':True,'port':8464},IP,cf,'ops@example.test',target=TARGET),'verified')
+            self.assertEqual(m.apply_one('dia.ikom.mg',{'supported':True,'port':8464},IP,cf,'ops@example.test',target=TARGET),'verified')
         curl=[c for c in calls if c[0]=='curl']
         self.assertEqual(len(curl),1)
         self.assertIn(TARGET+':443:127.0.0.1',curl[0])

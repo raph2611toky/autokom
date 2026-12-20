@@ -66,7 +66,7 @@ L'option `--dns-mode a` est facultative pour un hostname profond : c'est le
 nouveau défaut automatique. En mode interactif, utiliser `A DNS-only`, puis
 `Ajouter ... en parallèle`; confirmer `MIGRER` et, si le CNAME préexiste,
 `REMPLACER`. Le changement DNS est fait **après** le contrôle TLS local.
-Le programme garde l'ancien backend `backend.auto.ik0m.tech`, son service,
+Le programme garde l'ancien backend `backend.auto.ikom.mg`, son service,
 MySQL, les secrets, le frontend et les URLs OAuth historiques.
 
 Un CNAME existant est reconnu et conservé jusqu'au contrôle du certificat et
@@ -84,7 +84,7 @@ curl --noproxy '*' --resolve backend.auto.ikom.mg:443:127.0.0.1 \
   -i https://backend.auto.ikom.mg/api/health/
 dig @1.1.1.1 +short A backend.auto.ikom.mg
 curl -i https://backend.auto.ikom.mg/api/health/
-curl -i https://backend.auto.ik0m.tech/api/health/
+curl -i https://backend.auto.ikom.mg/api/health/
 ```
 
 Sur le DNS-only `A`, la résolution doit renvoyer `56.228.86.160` (tant que

@@ -6,7 +6,7 @@ PASSWORD = 'Browser-Secure-Strong-Password-2026!'
 
 
 @override_settings(CLIENT_BROWSER_COOKIE_SECURE=True, CSRF_COOKIE_SECURE=True,
-                   CSRF_TRUSTED_ORIGINS=['https://auto.ik0m.tech'])
+                   CSRF_TRUSTED_ORIGINS=['https://auto.ikom.mg'])
 class BrowserCookieAuthTests(TestCase):
     def setUp(self):
         self.user = User.objects.create(email='cookie@autokom.test', full_name='Cookie Example',
@@ -26,7 +26,7 @@ class BrowserCookieAuthTests(TestCase):
         return self.browser.post('/api/auth/browser/login/',
                                  data={'email': self.user.email, 'password': PASSWORD},
                                  content_type='application/json', secure=True,
-                                 HTTP_ORIGIN='https://auto.ik0m.tech', HTTP_X_CSRFTOKEN=token)
+                                 HTTP_ORIGIN='https://auto.ikom.mg', HTTP_X_CSRFTOKEN=token)
 
     def test_login_requires_csrf_even_for_anonymous(self):
         response = self.browser.post('/api/auth/browser/login/',
@@ -54,12 +54,12 @@ class BrowserCookieAuthTests(TestCase):
         before = self.browser.cookies['autokom_refresh'].value
         token = self.browser.cookies['csrftoken'].value
         refreshed = self.browser.post('/api/auth/browser/refresh/', data={}, content_type='application/json',
-                                      HTTP_ORIGIN='https://auto.ik0m.tech', HTTP_X_CSRFTOKEN=token, secure=True)
+                                      HTTP_ORIGIN='https://auto.ikom.mg', HTTP_X_CSRFTOKEN=token, secure=True)
         self.assertEqual(refreshed.status_code, 200, refreshed.content)
         self.assertNotEqual(before, self.browser.cookies['autokom_refresh'].value)
         self.assertNotIn('tokens', refreshed.json()['data'])
         logged_out = self.browser.post('/api/auth/browser/logout/', data={}, content_type='application/json',
-                                      HTTP_ORIGIN='https://auto.ik0m.tech', HTTP_X_CSRFTOKEN=token, secure=True)
+                                      HTTP_ORIGIN='https://auto.ikom.mg', HTTP_X_CSRFTOKEN=token, secure=True)
         self.assertEqual(logged_out.status_code, 200, logged_out.content)
         self.assertEqual(logged_out.cookies['autokom_access'].value, '')
         self.assertEqual(logged_out.cookies['autokom_refresh'].value, '')

@@ -15,15 +15,15 @@ spec.loader.exec_module(m)
 
 # Deliberately mirrors the DIA site shown in the server-side diagnostic.
 DIA_CONF = '''# Configuration générée automatiquement par setup-proxy.sh
-# Domaine : dia.ik0m.tech -> 127.0.0.1:8464
+# Domaine : dia.ikom.mg -> 127.0.0.1:8464
 upstream dia_ik0m_tech_backend {
     server 127.0.0.1:8464;
     keepalive 64;
 }
 server {
-    server_name dia.ik0m.tech;
-    access_log /var/log/nginx/dia.ik0m.tech.access.log;
-    error_log /var/log/nginx/dia.ik0m.tech.error.log;
+    server_name dia.ikom.mg;
+    access_log /var/log/nginx/dia.ikom.mg.access.log;
+    error_log /var/log/nginx/dia.ikom.mg.error.log;
     location / {
         proxy_pass http://dia_ik0m_tech_backend;
         proxy_http_version 1.1;
@@ -33,15 +33,15 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     listen 443 ssl; # managed by Certbot
-    ssl_certificate /etc/letsencrypt/live/dia.ik0m.tech/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/dia.ik0m.tech/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/dia.ikom.mg/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/dia.ikom.mg/privkey.pem;
 }
 server {
-    if ($host = dia.ik0m.tech) {
+    if ($host = dia.ikom.mg) {
         return 301 https://$host$request_uri;
     }
     listen 80;
-    server_name dia.ik0m.tech;
+    server_name dia.ikom.mg;
     return 404;
 }
 '''
@@ -60,7 +60,7 @@ class NamedUpstreamTests(unittest.TestCase):
 
     def discovered(self, content=DIA_CONF):
         (self.folder/'dia.conf').write_text(content, encoding='utf-8')
-        return m.discover_nginx()['dia.ik0m.tech']
+        return m.discover_nginx()['dia.ikom.mg']
 
     def test_exact_dia_configuration_is_eligible(self):
         site=self.discovered()
@@ -74,7 +74,7 @@ class NamedUpstreamTests(unittest.TestCase):
         self.discovered()
         output=io.StringIO()
         with contextlib.redirect_stdout(output):
-            self.assertEqual(m.main(['migrate','--source','dia.ik0m.tech','--audit']),0)
+            self.assertEqual(m.main(['migrate','--source','dia.ikom.mg','--audit']),0)
         self.assertIn('prêt (proxy local)', output.getvalue())
         self.assertIn('127.0.0.1:8464 (upstream nommé)', output.getvalue())
 
@@ -119,7 +119,7 @@ class NamedUpstreamTests(unittest.TestCase):
         m._assert_destination_unclaimed('dia.ikom.mg')
 
     def test_keep_legacy_single_direct_port(self):
-        conf='server {\n server_name dia.ik0m.tech;\n location / { proxy_pass http://127.0.0.1:8464; }\n}'
+        conf='server {\n server_name dia.ikom.mg;\n location / { proxy_pass http://127.0.0.1:8464; }\n}'
         site=self.discovered(conf)
         self.assertTrue(site['supported'])
         self.assertEqual(site['port'],8464)

@@ -21,16 +21,16 @@ upstream jenkins_ik0m_tech_backend {
  keepalive 64;
 }
 server {
- server_name jenkins.ik0m.tech;
+ server_name jenkins.ikom.mg;
  location / {
   proxy_pass http://jenkins_ik0m_tech_backend;
  }
  listen 443 ssl;
- ssl_certificate /etc/letsencrypt/live/jenkins.ik0m.tech/fullchain.pem;
- ssl_certificate_key /etc/letsencrypt/live/jenkins.ik0m.tech/privkey.pem;
+ ssl_certificate /etc/letsencrypt/live/jenkins.ikom.mg/fullchain.pem;
+ ssl_certificate_key /etc/letsencrypt/live/jenkins.ikom.mg/privkey.pem;
 }
 server {
- server_name jenkins.ik0m.tech;
+ server_name jenkins.ikom.mg;
  listen 80;
  return 301 https://$host$request_uri;
 }
@@ -54,10 +54,10 @@ def opts(**kwargs):
 
 class DomainTests(unittest.TestCase):
     def test_existing_jenkins_proxy_cert_detected(self):
-        sites = nd.nginx_sites(NGINX, lambda path, domain: domain == 'jenkins.ik0m.tech')
-        self.assertEqual(nd.jenkins_domains(sites), ['jenkins.ik0m.tech'])
-        self.assertEqual(nd.domain_plan('jenkins.ik0m.tech', sites), 'existing')
-        self.assertEqual(nd.domain_plan('new.ik0m.tech', sites), 'new')
+        sites = nd.nginx_sites(NGINX, lambda path, domain: domain == 'jenkins.ikom.mg')
+        self.assertEqual(nd.jenkins_domains(sites), ['jenkins.ikom.mg'])
+        self.assertEqual(nd.domain_plan('jenkins.ikom.mg', sites), 'existing')
+        self.assertEqual(nd.domain_plan('new.ikom.mg', sites), 'new')
         self.assertFalse(sites['another.example.com'].proxy_ok)
 
     def test_refuse_conflicting_domain(self):
@@ -68,10 +68,10 @@ class DomainTests(unittest.TestCase):
     def test_refuse_missing_or_expiring_certificate(self):
         sites = nd.nginx_sites(NGINX, lambda p, d: False)
         with self.assertRaisesRegex(ValueError, 'TLS'):
-            nd.domain_plan('jenkins.ik0m.tech', sites)
+            nd.domain_plan('jenkins.ikom.mg', sites)
 
     def test_existing_never_edits_proxy(self):
-        op = opts(domain='jenkins.ik0m.tech', tls='existing')
+        op = opts(domain='jenkins.ikom.mg', tls='existing')
         sites = nd.nginx_sites(NGINX, lambda p,d: True)
         with mock.patch.object(services, 'nginx_inventory', return_value=sites), \
              mock.patch.object(services, 'atomic_write', side_effect=AssertionError('write')), \
@@ -118,7 +118,7 @@ class InputTests(unittest.TestCase):
              mock.patch.object(services, 'nginx_inventory', return_value=sites), \
              mock.patch.object(services, 'say'):
             result = services.interactive(op)
-        self.assertEqual(result.domain, 'jenkins.ik0m.tech')
+        self.assertEqual(result.domain, 'jenkins.ikom.mg')
         self.assertEqual(result.tls, 'existing')
         self.assertIsNone(result.email)
 

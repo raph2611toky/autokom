@@ -3,7 +3,7 @@
 ## Incident ACME observé
 
 Les journaux GCP du 7 novembre 2026 montrent la validation HTTP-01 de
-`jenkins.ik0m.tech` résolue successivement en `56.228.86.160` (ancien AWS,
+`jenkins.ikom.mg` résolue successivement en `56.228.86.160` (ancien AWS,
 port 80) puis `136.116.89.163` (nouveau GCP, port 443). La connexion TCP
 au serveur GCP sur HTTPS a expiré (`Timeout during connect`). Le fait que
 AWS possède un certificat pour le même FQDN n'empêche pas GCP d'en obtenir
@@ -14,8 +14,8 @@ AUTOKOM ne modifie ni le DNS public ni les pare-feu GCP sans décision de
 l'administrateur. Sur Kali, vérifier :
 
 ```
-dig @1.1.1.1 +short A jenkins.ik0m.tech
-dig @8.8.8.8 +short A jenkins.ik0m.tech
+dig @1.1.1.1 +short A jenkins.ikom.mg
+dig @8.8.8.8 +short A jenkins.ikom.mg
 gcloud compute instances describe instance-20261028-090021 \
   --project=plucky-stacker-480421-c4 --zone=us-central1-a \
   --format='get(tags.items)'

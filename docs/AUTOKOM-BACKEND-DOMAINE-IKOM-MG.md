@@ -7,7 +7,7 @@ Commande : `sudo autokom app backend domain [--check|--apply|--status]`.
 - Découvre le backend *déjà déployé* dans `/etc/autokom/app-runtime.json` (systemd/Gunicorn).
 - Lit la zone DNS Cloudflare et l'IP de l'interface publique depuis `/etc/autokom/secrets/`.
 - **N'installe pas** Django, ne touche pas à MySQL, Jenkins, Docker, BIND9, aux registres d'images ou au frontend.
-- Conserve le vhost, le certificat et l'ancien domaine `backend.auto.ik0m.tech`.
+- Conserve le vhost, le certificat et l'ancien domaine `backend.auto.ikom.mg`.
 - Le nouveau nom par défaut est dérivé de l'ancien domaine et de `CLOUDFLARE_ZONE_NAME`, non codé en dur.
 - Prépare un **vhost distinct** et sa configuration HTTPS avec certbot webroot.
 - Ajoute uniquement le nouvel hôte aux valeurs `ALLOWED_HOSTS` et `CSRF_TRUSTED_ORIGINS` dans `/etc/autokom/secrets/backend.env`.
@@ -46,7 +46,7 @@ sudo autokom app status
 
 Le plan actuel correspond, si l'état du serveur le confirme, à :
 
-- Ancien backend : `backend.auto.ik0m.tech`
+- Ancien backend : `backend.auto.ikom.mg`
 - Nouveau backend : `backend.auto.ikom.mg`
 - Gunicorn : port local `8172`
 - Cloudflare `ikom.mg` : **CNAME de `backend.auto.ikom.mg` vers `ikom.mg`** par défaut.
@@ -62,7 +62,7 @@ sudo autokom app backend domain --status
 sudo nginx -t
 sudo systemctl is-active autokom-backend
 curl -sS -i https://backend.auto.ikom.mg/api/health/
-curl -sS -i https://backend.auto.ik0m.tech/api/health/
+curl -sS -i https://backend.auto.ikom.mg/api/health/
 ```
 
 Le `/api/health/` Django est une vue **GET** : ne pas utiliser `curl -I` (HEAD) comme preuve de santé sans vérifier son comportement.

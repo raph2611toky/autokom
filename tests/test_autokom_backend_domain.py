@@ -11,9 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/lib'))
 import autokom_backend_domain as bd
 import autokom_domain_dns as dd
 
-P=bd.BackendDomainPlan('backend.auto.ik0m.tech','backend.auto.ikom.mg',
+P=bd.BackendDomainPlan('backend.auto.ikom.mg','backend.auto.ikom.mg',
                        'ikom.mg',8172,'56.228.86.160','admin@example.org','cname',
-                       'https://auto.ik0m.tech')
+                       'https://auto.ikom.mg')
 
 class CloudflareStub:
     def __init__(self):
@@ -30,10 +30,10 @@ class CloudflareStub:
 
 class BackendDomainTests(unittest.TestCase):
     def test_default_migration_is_derived_not_hardcoded(self):
-        self.assertEqual(bd._derive('backend.auto.ik0m.tech','ikom.mg'),P.target)
-        self.assertEqual(bd._derive('backend.project.ik0m.tech','new.mg'), 'backend.project.new.mg')
+        self.assertEqual(bd._derive('backend.auto.ikom.mg','ikom.mg'),P.target)
+        self.assertEqual(bd._derive('backend.project.ikom.mg','new.mg'), 'backend.project.new.mg')
     def test_other_zone_and_dns_names_refused(self):
-        for target in ('ns1.ikom.mg','backend.auto.ik0m.tech','backend.othersite.com',
+        for target in ('ns1.ikom.mg','backend.auto.ikom.mg','backend.othersite.com',
                        'backend.infra.ikom.mg','backend.origin.ikom.mg'):
             with self.subTest(target=target), self.assertRaises(bd.DomainError):
                 bd._derive(P.legacy,P.zone,target)
@@ -50,20 +50,20 @@ class BackendDomainTests(unittest.TestCase):
         self.assertIn('/etc/letsencrypt/live/'+P.target+'/fullchain.pem',conf)
         self.assertIn('308 https://$host$request_uri;',conf)
         self.assertIn('listen 443 ssl;',conf)
-        self.assertNotIn('backend.auto.ik0m.tech;',conf)
+        self.assertNotIn('backend.auto.ikom.mg;',conf)
     def test_systemd_must_use_centralized_env_file(self):
         with patch.object(bd.dm,'run',return_value=SimpleNamespace(returncode=0,stdout='/etc/autokom/platform-backend.env')):
             with self.assertRaises(bd.DomainError):bd._assert_active_environment()
         with patch.object(bd.dm,'run',return_value=SimpleNamespace(returncode=0,stdout='/etc/autokom/secrets/backend.env')):
             bd._assert_active_environment()
     def test_django_values_preserve_all_sensitive_and_frontend(self):
-        env={'ALLOWED_HOSTS':'backend.auto.ik0m.tech,localhost',
-             'CSRF_TRUSTED_ORIGINS':'https://backend.auto.ik0m.tech,https://auto.ik0m.tech',
-             'CORS_ALLOWED_ORIGINS':'https://auto.ik0m.tech',
-             'FRONTEND_URL':'https://auto.ik0m.tech',
+        env={'ALLOWED_HOSTS':'backend.auto.ikom.mg,localhost',
+             'CSRF_TRUSTED_ORIGINS':'https://backend.auto.ikom.mg,https://auto.ikom.mg',
+             'CORS_ALLOWED_ORIGINS':'https://auto.ikom.mg',
+             'FRONTEND_URL':'https://auto.ikom.mg',
              'DB_PASSWORD':'do-not-print-me',
              'CLIENT_JWT_SIGNING_KEY':'do-not-print-me',
-             'GITHUB_APP_CALLBACK_URL':'https://backend.auto.ik0m.tech/api/projects/git/github/callback/'}
+             'GITHUB_APP_CALLBACK_URL':'https://backend.auto.ikom.mg/api/projects/git/github/callback/'}
         with patch.object(bd,'read_env',return_value=env):
             old,new=bd._backend_values(P)
         self.assertIsNot(old,new)
@@ -130,8 +130,8 @@ class BackendDomainTests(unittest.TestCase):
             self.assertFalse((avail/bd._site_name(P.target)).exists())
             self.assertFalse((ena/bd._site_name(P.target)).exists())
     def test_backend_env_rollback_on_restart_failure(self):
-        before={'ALLOWED_HOSTS':'backend.auto.ik0m.tech','DB_PASSWORD':'secret',
-                'CSRF_TRUSTED_ORIGINS':'https://backend.auto.ik0m.tech'}
+        before={'ALLOWED_HOSTS':'backend.auto.ikom.mg','DB_PASSWORD':'secret',
+                'CSRF_TRUSTED_ORIGINS':'https://backend.auto.ikom.mg'}
         written=[]
         with patch.object(bd,'read_env',return_value=before),patch.object(bd,'backup'),\
              patch.object(bd,'write_env',side_effect=lambda _,data:written.append(data)),\

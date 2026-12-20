@@ -26,7 +26,7 @@ def xml_config(*, label='autokom-isolated', launcher='hudson.slaves.JNLPLauncher
 class AgentTests(unittest.TestCase):
     def test_loopback_only_avoids_broken_public_websocket(self):
         self.assertEqual(agent.local_url(ENV), 'http://127.0.0.1:8080')
-        for url in ('https://jenkins.ik0m.tech', 'http://127.0.0.1:8081',
+        for url in ('https://jenkins.ikom.mg', 'http://127.0.0.1:8081',
                     'http://localhost:8080', 'http://127.0.0.1:8080/redirect',
                     'http://admin:pw@127.0.0.1:8080'):
             with self.subTest(url=url), self.assertRaises(agent.AgentError):

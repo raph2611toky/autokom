@@ -1,10 +1,10 @@
-# Migration ik0m.tech vers ikom.mg — audit sécurisé avant application
+# Migration ikom.mg vers ikom.mg — audit sécurisé avant application
 
 Cette mise à jour ajoute `autokom domains migrate --audit`, entièrement en lecture seule.
 
 ```bash
 sudo autokom domains migrate --audit
-sudo autokom domains migrate --source dia.ik0m.tech --audit
+sudo autokom domains migrate --source dia.ikom.mg --audit
 ```
 
 Si Nginx contient plusieurs proxys, une application statique, un upstream Docker ou un site complexe, le rapport liste la raison du refus. La commande `--apply` **ne contourne pas** ces restrictions : lorsque toutes les configurations sont non éligibles, elle s'arrête sans écrire dans Cloudflare ou Nginx.

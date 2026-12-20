@@ -24,7 +24,7 @@ bash scripts/verify/foundation.sh
 Nginx 1.28 et un catch-all `00-catchall.conf` actif ont ete observes.
 La commande Nginx doit donc annoncer que la regle est deja en place, sans rien ecraser.
 Les domaines applicatifs deja configures restent actifs.
-Le domaine racine `ik0m.tech` n'etait pas configure dans la liste des vhosts et peut etre rejete, ce qui est normal si cela est souhaite.
+Le domaine racine `ikom.mg` n'etait pas configure dans la liste des vhosts et peut etre rejete, ce qui est normal si cela est souhaite.
 
 ## Securite et limites
 - **Aucun** redemarrage de Docker ou Jenkins, aucune modification automatique de UFW, SSH, IAM, groupes de securite AWS/GCP.

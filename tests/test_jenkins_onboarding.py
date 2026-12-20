@@ -43,8 +43,8 @@ class JenkinsOnboardingTests(unittest.TestCase):
                 (home/'jenkins.install.UpgradeWizard.state').write_text('2.500')
                 self.assertEqual(m.jenkins_state(),'secure')
     def test_url_https_explicit_restrictions(self):
-        self.assertEqual(m.trusted_web_url('https://jenkins.ik0m.tech/'), 'https://jenkins.ik0m.tech/')
-        for url in ('http://jenkins.ik0m.tech','https://a.test/path','https://admin:pass@a.test','https://a.test:8080'):
+        self.assertEqual(m.trusted_web_url('https://jenkins.ikom.mg/'), 'https://jenkins.ikom.mg/')
+        for url in ('http://jenkins.ikom.mg','https://a.test/path','https://admin:pass@a.test','https://a.test:8080'):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 m.trusted_web_url(url)
     def test_temp_auth_removed_and_private(self):
@@ -64,13 +64,13 @@ class JenkinsOnboardingTests(unittest.TestCase):
         args=m.parse(['--apply','--interactive'])
         with mock.patch.object(m,'ask',return_value='my-admin'), mock.patch.object(m,'read_masked',return_value='API_TOKEN'), \
              mock.patch.object(m,'ensure_cli_jar'), mock.patch.object(m,'verify_admin'):
-            with m.authorization_context(args,'https://jenkins.ik0m.tech/',apply=True) as path:
+            with m.authorization_context(args,'https://jenkins.ikom.mg/',apply=True) as path:
                 self.assertEqual(Path(path).read_text(), 'my-admin:API_TOKEN\n')
             self.assertFalse(Path(path).exists())
     def test_script_does_not_request_token_in_check(self):
         args=m.parse(['--check','--interactive'])
         with mock.patch.object(m,'ask') as ask:
-            with m.authorization_context(args,'https://jenkins.ik0m.tech/',apply=False) as result:
+            with m.authorization_context(args,'https://jenkins.ikom.mg/',apply=False) as result:
                 self.assertEqual(result, '')
             ask.assert_not_called()
     def test_interactive_optional_plugin_select_yes(self):
@@ -113,7 +113,7 @@ class JenkinsOnboardingTests(unittest.TestCase):
         args.confirm_restart=True
         with mock.patch('os.geteuid',return_value=0), mock.patch('subprocess.run') as svc, \
              mock.patch.object(m,'jenkins_state',return_value='secure'), \
-             mock.patch.object(m,'trusted_web_url',return_value='https://jenkins.ik0m.tech/'), \
+             mock.patch.object(m,'trusted_web_url',return_value='https://jenkins.ikom.mg/'), \
              mock.patch.object(m,'local_plugin_ids',return_value=set()), \
              mock.patch.object(m,'authorization_context') as auth, \
              mock.patch.object(m,'ensure_cli_jar') as jar, mock.patch.object(m,'cli') as cli:

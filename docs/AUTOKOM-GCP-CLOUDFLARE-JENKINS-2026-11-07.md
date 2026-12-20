@@ -4,7 +4,7 @@ Date : 7 novembre 2026 — correctif différentiel de l'installation existante.
 
 ## Objectif
 
-Sur GCP, `jenkins.ikom.mg` ne résout pas, tandis que `jenkins.ik0m.tech` (avec un zéro) résout déjà vers l'IPv4 GCP. Le domaine Jenkins sélectionné est une décision administrative enregistrée et conservée. Le module `services` doit préparer **uniquement le DNS Jenkins demandé**, sans modifier la racine de la zone ou les enregistrements d'autres applications.
+Sur GCP, `jenkins.ikom.mg` ne résout pas, tandis que `jenkins.ikom.mg` (avec un zéro) résout déjà vers l'IPv4 GCP. Le domaine Jenkins sélectionné est une décision administrative enregistrée et conservée. Le module `services` doit préparer **uniquement le DNS Jenkins demandé**, sans modifier la racine de la zone ou les enregistrements d'autres applications.
 
 ## Modifications
 

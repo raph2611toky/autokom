@@ -4,7 +4,7 @@
 
 `sudo autokom runtime agent --apply` doit provisionner le nœud isolé d'AUTOKOM **sans** installation manuelle, sans transcription d'un secret et sans modifier les vhosts Nginx ni les autres nœuds Jenkins.
 
-Le serveur du projet possède Jenkins en loopback à `http://127.0.0.1:8080`, accessible par le compte `AdminJenkins` déjà configuré dans `runtime.env`. Le proxy HTTPS `jenkins.ik0m.tech` n'envoie pas les en-têtes WebSocket Upgrade/Connection ; **l'agent local ne passe donc jamais par le proxy**.
+Le serveur du projet possède Jenkins en loopback à `http://127.0.0.1:8080`, accessible par le compte `AdminJenkins` déjà configuré dans `runtime.env`. Le proxy HTTPS `jenkins.ikom.mg` n'envoie pas les en-têtes WebSocket Upgrade/Connection ; **l'agent local ne passe donc jamais par le proxy**.
 
 ## Sécurité
 

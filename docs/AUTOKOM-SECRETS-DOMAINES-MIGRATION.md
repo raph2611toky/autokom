@@ -44,7 +44,7 @@ La CLI inspecte `app-runtime.json`, Jenkins systemd, la configuration Cloudflare
 
 ```bash
 autokom domains migrate --check
-autokom domains migrate --source dia.ik0m.tech --check
+autokom domains migrate --source dia.ikom.mg --check
 ```
 
 **Préparation requise avant application :**
@@ -58,7 +58,7 @@ autokom domains migrate --source dia.ik0m.tech --check
 **Exécution confirmée par application :**
 
 ```bash
-sudo autokom domains migrate --source dia.ik0m.tech --apply
+sudo autokom domains migrate --source dia.ikom.mg --apply
 ```
 
 1. Détecte automatiquement l'ancien vhost et son port, le nom cible et l'enregistrement Cloudflare actuel.
@@ -66,7 +66,7 @@ sudo autokom domains migrate --source dia.ik0m.tech --apply
 3. Attend la propagation DNS : si elle n'est pas visible, **ne coupe rien** et demande une nouvelle exécution plus tard.
 4. Crée un **nouveau fichier Nginx séparé**, vérifie `nginx -t` avant rechargement, puis demande un certificat avec Certbot `--webroot`.
 5. Ajoute le HTTPS dans la nouvelle configuration ; pour le backend Django, autorise également le nouveau `ALLOWED_HOSTS`/CSRF ; pour le frontend principal, ajoute CORS/CSRF sans supprimer l'ancien.
-6. Conserve en permanence le domaine `*.ik0m.tech` et son vhost. **Ne modifie pas le registrar dot.mg**.
+6. Conserve en permanence le domaine `*.ikom.mg` et son vhost. **Ne modifie pas le registrar dot.mg**.
 7. Le script ne promet pas de migrer les cookies, les URLs OAuth de chaque application, les intégrations externes ou les mécanismes de messagerie : ces composants doivent être validés avant bascule définitive. Les applications dont le vhost n'est pas simple sont laissées intactes.
 
 **Important sur la capture Cloudflare :** la zone `ikom.mg` étant proxifiée, une interrogation `dig A ikom.mg` renvoie des IP Cloudflare et non `56.228.86.160` ; c'est attendu. L'enregistrement `infra.ikom.mg NS ns1.ikom.mg` déjà présent délègue actuellement vers AWS seul ; attendre le second NS GCP pour une configuration DNS résiliente.

@@ -17,7 +17,7 @@ import services
 
 def options(**kw):
     values = dict(db='mysql', bind='local', allow='', create_app_db=True,
-                  docker_access=True, domain='jenkins.ik0m.tech', tls='certbot',
+                  docker_access=True, domain='jenkins.ikom.mg', tls='certbot',
                   cert=None, key=None, email=None)
     values.update(kw)
     return argparse.Namespace(**values)
@@ -26,7 +26,7 @@ def options(**kw):
 class AcmeEmailTest(unittest.TestCase):
     def test_valid_email_trimmed_and_preserved(self):
         self.assertEqual(services.valid_acme_email('  admin@example.com  '), 'admin@example.com')
-        self.assertEqual(services.valid_acme_email('name+tag@ik0m.tech'), 'name+tag@ik0m.tech')
+        self.assertEqual(services.valid_acme_email('name+tag@ikom.mg'), 'name+tag@ikom.mg')
 
     def test_blank_and_invalid_email_not_accepted(self):
         for value in (None, '', '  ', 'not-email', 'a@@example.com', 'x@example..com',
@@ -39,32 +39,32 @@ class AcmeEmailTest(unittest.TestCase):
         initial = options()
         original = (initial.db, initial.bind, initial.create_app_db,
                     initial.docker_access, initial.domain, initial.tls)
-        with mock.patch.object(services, 'ask', side_effect=['', 'wrong address', 'admin@ik0m.tech']) as ask, \
+        with mock.patch.object(services, 'ask', side_effect=['', 'wrong address', 'admin@ikom.mg']) as ask, \
              mock.patch.object(services, 'pick', side_effect=AssertionError('admin choices reset')), \
              mock.patch.object(services, 'nginx_inventory', return_value={}), \
              mock.patch.object(services, 'say'):
             result = services.interactive(initial)
         self.assertEqual(ask.call_count, 3)
-        self.assertEqual(result.email, 'admin@ik0m.tech')
+        self.assertEqual(result.email, 'admin@ikom.mg')
         self.assertEqual((result.db, result.bind, result.create_app_db,
                           result.docker_access, result.domain, result.tls), original)
-        self.assertEqual(services.check_user_input(result).email, 'admin@ik0m.tech')
+        self.assertEqual(services.check_user_input(result).email, 'admin@ikom.mg')
 
     def test_existing_valid_email_does_not_prompt(self):
-        current = options(email='admin@ik0m.tech')
+        current = options(email='admin@ikom.mg')
         with mock.patch.object(services, 'ask', side_effect=AssertionError('unwanted prompt')), \
              mock.patch.object(services, 'pick', side_effect=AssertionError('admin choices reset')), \
              mock.patch.object(services, 'nginx_inventory', return_value={}):
             result = services.interactive(current)
-        self.assertEqual(result.email, 'admin@ik0m.tech')
+        self.assertEqual(result.email, 'admin@ikom.mg')
 
     def test_invalid_preentered_address_can_be_corrected(self):
         current = options(email='wrong')
-        with mock.patch.object(services, 'ask', return_value='admin@ik0m.tech') as ask, \
+        with mock.patch.object(services, 'ask', return_value='admin@ikom.mg') as ask, \
              mock.patch.object(services, 'pick', side_effect=AssertionError('admin choices reset')), \
              mock.patch.object(services, 'nginx_inventory', return_value={}), \
              mock.patch.object(services, 'say'):
-            self.assertEqual(services.interactive(current).email, 'admin@ik0m.tech')
+            self.assertEqual(services.interactive(current).email, 'admin@ikom.mg')
         ask.assert_called_once()
 
     def test_noninteractive_invalid_email_fails_before_host_changes(self):
@@ -74,7 +74,7 @@ class AcmeEmailTest(unittest.TestCase):
             services.check_user_input(options(email='wrong'))
 
     def test_no_email_required_when_certbot_not_selected(self):
-        self.assertEqual(services.check_user_input(options(tls='none')).domain, 'jenkins.ik0m.tech')
+        self.assertEqual(services.check_user_input(options(tls='none')).domain, 'jenkins.ikom.mg')
         self.assertEqual(services.check_user_input(options(domain='', tls='certbot')).email, None)
 
     def test_real_pty_blank_then_valid_is_accepted(self):
@@ -91,7 +91,7 @@ class AcmeEmailTest(unittest.TestCase):
         output = bytearray()
         try:
             deadline = time.monotonic() + 6
-            responses = [b'\r', b'admin@ik0m.tech\r']
+            responses = [b'\r', b'admin@ikom.mg\r']
             sent = 0
             while time.monotonic() < deadline:
                 ready, _, _ = select.select([master], [], [], 0.1)
@@ -117,7 +117,7 @@ class AcmeEmailTest(unittest.TestCase):
             self.assertEqual(done, pid, output.decode(errors='replace'))
             self.assertTrue(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0,
                             output.decode(errors='replace'))
-            self.assertIn(b'ACME_RESULT=admin@ik0m.tech', output)
+            self.assertIn(b'ACME_RESULT=admin@ikom.mg', output)
         finally:
             try:
                 os.kill(pid, signal.SIGKILL)

@@ -18,17 +18,17 @@ spec.loader.exec_module(fm)
 
 class FrontendManagerTests(unittest.TestCase):
     def test_domain_refusals(self):
-        self.assertEqual(fm.domain('Auto.IK0M.tech'), 'auto.ik0m.tech')
+        self.assertEqual(fm.domain('Auto.ikom.mg'), 'auto.ikom.mg')
         for invalid in ('localhost', 'invalid.local', 'a.test', 'evil;rm -rf /', 'http://host.test'):
             with self.subTest(invalid=invalid), self.assertRaises(fm.FrontendError):
                 fm.domain(invalid)
 
     def test_nginx_reverse_proxy_preserves_api_and_spa(self):
-        text = fm.nginx_config('auto.ik0m.tech', 'backend.auto.ik0m.tech', 8172)
+        text = fm.nginx_config('auto.ikom.mg', 'backend.auto.ikom.mg', 8172)
         self.assertIn('try_files $uri $uri/ /index.html;', text)
         self.assertIn('location ^~ /api/', text)
         self.assertIn('proxy_pass http://127.0.0.1:8172;', text)
-        self.assertIn('proxy_set_header Host backend.auto.ik0m.tech;', text)
+        self.assertIn('proxy_set_header Host backend.auto.ikom.mg;', text)
         self.assertNotIn('proxy_pass http://56.', text)
         self.assertNotIn('/var/www/', text)
         self.assertEqual(fm.RELEASES, Path('/opt/autokom/frontend/releases'))
@@ -38,10 +38,10 @@ class FrontendManagerTests(unittest.TestCase):
         self.assertIn('/opt/autokom/frontend/current', text)
 
     def test_setup_check_no_writes(self):
-        args = __import__('argparse').Namespace(domain='auto.ik0m.tech', backend_domain='backend.auto.ik0m.tech',
+        args = __import__('argparse').Namespace(domain='auto.ikom.mg', backend_domain='backend.auto.ikom.mg',
             tls_mode='existing', email=None, nginx_mode='existing', apply=False, check=True)
         with mock.patch.object(fm, 'ensure_source'), mock.patch.object(fm, 'config_urls',
-             return_value=('auto.ik0m.tech','backend.auto.ik0m.tech')), \
+             return_value=('auto.ikom.mg','backend.auto.ikom.mg')), \
              mock.patch.object(fm, 'save_state') as save, \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(fm.setup(args), 0)
@@ -206,7 +206,7 @@ class FrontendDNSProvisionTests(unittest.TestCase):
 
     def test_only_ikom_mg_subdomains_are_eligible(self):
         self.assertEqual(fm.cloudflare_frontend_zone('auto.ikom.mg'), 'ikom.mg')
-        self.assertIsNone(fm.cloudflare_frontend_zone('auto.ik0m.tech'))
+        self.assertIsNone(fm.cloudflare_frontend_zone('auto.ikom.mg'))
         self.assertIsNone(fm.cloudflare_frontend_zone('customer.ikom.mg'))
         for reserved in ('ikom.mg', 'ns1.ikom.mg', 'ns2.ikom.mg',
                          'infra.ikom.mg', 'origin.ikom.mg'):

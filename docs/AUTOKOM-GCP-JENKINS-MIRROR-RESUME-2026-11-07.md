@@ -38,7 +38,7 @@ sudo autokom update
 sudo autokom install
 ```
 
-Reprendre les sélections de l'administrateur : MySQL, accès Docker Jenkins, domaine `jenkins.ik0m.tech`, Certbot et e-mail ACME. Ne pas basculer Cloudflare/AWS pour résoudre un problème de miroir APT.
+Reprendre les sélections de l'administrateur : MySQL, accès Docker Jenkins, domaine `jenkins.ikom.mg`, Certbot et e-mail ACME. Ne pas basculer Cloudflare/AWS pour résoudre un problème de miroir APT.
 
 ## Contrôles de reprise
 

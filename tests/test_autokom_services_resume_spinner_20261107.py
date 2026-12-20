@@ -20,7 +20,7 @@ import autokom_cli as cli
 
 def opts(**kw):
     obj = dict(db='mysql', bind='all', allow=[], create_app_db=True,
-               docker_access=True, domain='jenkins.ik0m.tech', tls='certbot',
+               docker_access=True, domain='jenkins.ikom.mg', tls='certbot',
                email='admin@example.com', cert=None, key=None, confirm_restart=False,
                non_interactive=False)
     obj.update(kw)
@@ -34,7 +34,7 @@ class PersistAndResumeTests(unittest.TestCase):
             services.save_choices(opts(), path=p)
             self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
             saved=services.load_choices(p)
-            self.assertEqual(saved['domain'], 'jenkins.ik0m.tech')
+            self.assertEqual(saved['domain'], 'jenkins.ikom.mg')
             self.assertEqual(saved['db'], 'mysql')
             self.assertTrue(saved['docker_access'])
             self.assertNotIn('confirm_restart', p.read_text())

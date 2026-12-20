@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 import time
 
-OLD_SUFFIX='ik0m.tech'
+OLD_SUFFIX='ikom.mg'
 NEW_SUFFIX='ikom.mg'
 NGINX_DIRS=(Path('/etc/nginx/sites-enabled'),Path('/etc/nginx/conf.d'))
 SITES_AVAILABLE=Path('/etc/nginx/sites-available')
@@ -452,9 +452,9 @@ def apply_one(source,host_data,ip,cf,acme_email, *, target=None, zone=NEW_SUFFIX
             print('  › Certificat en attente : HTTP prêt, ancien domaine inchangé. Consulter /var/log/letsencrypt/letsencrypt.log.')
             return 'tls_pending'
     stage('Nginx · activation HTTPS',_commit_nginx,dest,port,ssl=True)
-    if _needs_backend_settings(dest) or source=='auto.ik0m.tech':
+    if _needs_backend_settings(dest) or source=='auto.ikom.mg':
         from autokom_env_manager import write_env,file_path
-        before=_append_backend_hosts(dest,frontend=(source=='auto.ik0m.tech'))
+        before=_append_backend_hosts(dest,frontend=(source=='auto.ikom.mg'))
         if before is not None:
             restart=run(['systemctl','restart','autokom-backend.service'],timeout=40)
             if restart.returncode:
@@ -547,7 +547,7 @@ def main(argv=None):
     origin_mode.add_argument('--apply',action='store_true',help='Suppression explicite après audit et confirmation')
     m.add_argument('--source',help='Service existant (facultatif : sélecteur interactif)')
     m.add_argument('--target',help='Nom DNS final dans la zone Cloudflare (avec --source)')
-    m.add_argument('--from-zone',dest='from_zone',help='Zone source à découvrir dans Nginx (défaut ik0m.tech)')
+    m.add_argument('--from-zone',dest='from_zone',help='Zone source à découvrir dans Nginx (défaut ikom.mg)')
     m.add_argument('--to-zone',dest='to_zone',help='Zone Cloudflare cible (détectée dans secrets/cloudflare-dns.env)')
     group=m.add_mutually_exclusive_group()
     group.add_argument('--check',action='store_true',help='Inventaire uniquement')

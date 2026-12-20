@@ -81,22 +81,22 @@ class TestMigration(unittest.TestCase):
         self.folder=Path(self.tmp.name)
 
     def test_domain_map(self):
-        self.assertEqual(domain.destination('backend.auto.ik0m.tech'),'backend.auto.ikom.mg')
-        self.assertEqual(domain.destination('dia.ik0m.tech'),'dia.ikom.mg')
-        self.assertEqual(domain.destination('ik0m.tech'),'ikom.mg')
+        self.assertEqual(domain.destination('backend.auto.ikom.mg'),'backend.auto.ikom.mg')
+        self.assertEqual(domain.destination('dia.ikom.mg'),'dia.ikom.mg')
+        self.assertEqual(domain.destination('ikom.mg'),'ikom.mg')
 
     def test_no_unrelated_domains(self):
-        for source in ('google.com','ns1.ik0m.tech','infra.ik0m.tech','evil.ikom.mg'):
+        for source in ('google.com','ns1.ikom.mg','infra.ikom.mg','evil.ikom.mg'):
             with self.subTest(source=source),self.assertRaises(domain.MigrationError):domain.destination(source)
 
     def test_nginx_reject_complex(self):
         nginx=self.folder/'sites-enabled';nginx.mkdir()
-        (nginx/'example').write_text('server {\n server_name dia.ik0m.tech;\n location / { proxy_pass http://127.0.0.1:4000; }\n}\n')
-        (nginx/'complex').write_text('server {\n server_name complex.ik0m.tech;\n root /srv/site;\n}\n')
+        (nginx/'example').write_text('server {\n server_name dia.ikom.mg;\n location / { proxy_pass http://127.0.0.1:4000; }\n}\n')
+        (nginx/'complex').write_text('server {\n server_name complex.ikom.mg;\n root /srv/site;\n}\n')
         with patch.object(domain,'NGINX_DIRS',(nginx,)):
             result=domain.discover_nginx()
-        self.assertTrue(result['dia.ik0m.tech']['supported'])
-        self.assertFalse(result['complex.ik0m.tech']['supported'])
+        self.assertTrue(result['dia.ikom.mg']['supported'])
+        self.assertFalse(result['complex.ikom.mg']['supported'])
 
     def test_generated_proxy_config_does_not_include_shell(self):
         result=domain._managed_conf('dia.ikom.mg',4200,ssl=True)
@@ -116,7 +116,7 @@ class TestMigration(unittest.TestCase):
             with self.assertRaises(domain.MigrationError):domain._commit_nginx('dia.ikom.mg',4200)
 
     def test_noninteractive_plan_no_changes(self):
-        fake={'dia.ik0m.tech':{'port':4200,'supported':True,'sources':['/etc/nginx/sites-enabled/dia']}}
+        fake={'dia.ikom.mg':{'port':4200,'supported':True,'sources':['/etc/nginx/sites-enabled/dia']}}
         output=io.StringIO()
         with patch.object(domain,'discover_nginx',return_value=fake),patch.object(domain,'authoritative_ns_ok',return_value=(False,[])),redirect_stdout(output):
             self.assertEqual(domain.main(['migrate','--check']),0)

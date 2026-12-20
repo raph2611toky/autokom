@@ -9,8 +9,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/lib'))
 import autokom_backend_domain as b
 
-P = b.BackendDomainPlan('backend.auto.ik0m.tech','backend.auto.ikom.mg','ikom.mg',
-                        8172, '56.228.86.160','admin@example.org','a','https://auto.ik0m.tech')
+P = b.BackendDomainPlan('backend.auto.ikom.mg','backend.auto.ikom.mg','ikom.mg',
+                        8172, '56.228.86.160','admin@example.org','a','https://auto.ikom.mg')
 
 class CF:
     zone_id = 'valid-zone'

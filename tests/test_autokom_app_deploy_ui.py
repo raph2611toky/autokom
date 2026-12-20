@@ -33,7 +33,7 @@ class LifecycleUITests(unittest.TestCase):
                 self.assertNotIn('auto',cmd)
 
     def test_status_inactive_does_not_raise_and_prints_remedy(self):
-        with mock.patch.object(app,'load_state', return_value={'runtime':'systemd','domain':'backend.auto.ik0m.tech'}), \
+        with mock.patch.object(app,'load_state', return_value={'runtime':'systemd','domain':'backend.auto.ikom.mg'}), \
              mock.patch.object(app.subprocess,'run',return_value=mock.Mock(stdout='inactive\n',returncode=3)), \
              mock.patch.object(app,'verify_health',return_value=False), \
              contextlib.redirect_stdout(io.StringIO()) as buf:

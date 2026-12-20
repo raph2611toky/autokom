@@ -49,6 +49,6 @@ git diff --check
 Sur EC2 après `git push` : `sudo autokom update`, puis
 `sudo autokom install --check` ou `sudo autokom install`.
 
-**Attention aux noms** : `ik0m.tech` contient le chiffre **zéro**, alors que
+**Attention aux noms** : `ikom.mg` contient le chiffre **zéro**, alors que
 `ikom.tech` contient la lettre **o**. AUTOKOM n'essaie jamais de corriger
 silencieusement ce type d'erreur.

@@ -10,7 +10,7 @@ upstream dia_ik0m_tech_backend {
     keepalive 64;
 }
 server {
-    server_name dia.ik0m.tech;
+    server_name dia.ikom.mg;
     location / { proxy_pass http://dia_ik0m_tech_backend; }
 }
 ```
@@ -38,8 +38,8 @@ git push origin main
 cd /opt/autokom/source
 sudo autokom update
 sudo nginx -t
-sudo autokom domains migrate --source dia.ik0m.tech --audit
-curl -sS -o /dev/null -w 'Upstream DIA HTTP %{http_code}\n' --connect-timeout 3 --max-time 8 -H 'Host: dia.ik0m.tech' http://127.0.0.1:8464/
+sudo autokom domains migrate --source dia.ikom.mg --audit
+curl -sS -o /dev/null -w 'Upstream DIA HTTP %{http_code}\n' --connect-timeout 3 --max-time 8 -H 'Host: dia.ikom.mg' http://127.0.0.1:8464/
 ```
 
 L'audit doit indiquer `prêt (proxy local)` et `127.0.0.1:8464 (upstream nommé)`.
@@ -47,7 +47,7 @@ L'audit doit indiquer `prêt (proxy local)` et `127.0.0.1:8464 (upstream nommé)
 Avant de lancer la migration, vérifier que `dia.ikom.mg` n'est pas déjà attribué à une autre application. L'outil refuse désormais un domaine déjà déclaré dans Nginx ou présentant une collision Cloudflare.
 
 ```bash
-sudo autokom domains migrate --source dia.ik0m.tech --apply
+sudo autokom domains migrate --source dia.ikom.mg --apply
 ```
 
 Dans le sélecteur AUTOKOM choisir la création du nouveau domaine en parallèle, puis saisir `MIGRER` lorsque demandé. Le processus tente dans cet ordre : pré-vérification, création A **DNS only** dans Cloudflare, attente de propagation si nécessaire, ajout de vhost HTTP distinct, certificat Certbot `webroot`, HTTPS, vérification HTTP. **L'ancien domaine et son certificat restent inchangés.**
@@ -60,7 +60,7 @@ Si `Propagation DNS en cours` ou `Certificat non obtenu` apparaît, ne supprimez
 dig @1.1.1.1 +short A dia.ikom.mg
 sudo nginx -t
 curl -I --max-time 12 https://dia.ikom.mg/
-curl -I --max-time 12 https://dia.ik0m.tech/
+curl -I --max-time 12 https://dia.ikom.mg/
 ```
 
 Note : l'API de DIA, les cookies, OAuth et CORS ne sont pas modifiés par ce correctif. Tester toutes les fonctions applicatives avant d'envisager une éventuelle redirection de l'ancien domaine vers le nouveau.

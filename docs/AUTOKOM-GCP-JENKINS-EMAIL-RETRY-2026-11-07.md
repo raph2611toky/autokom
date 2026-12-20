@@ -2,7 +2,7 @@
 
 ## Incident reproduit
 
-Sur Ubuntu 24.04.5 (GCP), l’administrateur a choisi MySQL local, la création du compte `autokom_app`, l’accès Docker Jenkins confirmé, le nom `jenkins.ik0m.tech` et Certbot. Lorsque l’e-mail ACME était laissé vide, `scripts/lib/services.py` levait une `ValueError` et terminait l’étape Jenkins. Cette validation se produisait avant les modifications de l’étape Jenkins.
+Sur Ubuntu 24.04.5 (GCP), l’administrateur a choisi MySQL local, la création du compte `autokom_app`, l’accès Docker Jenkins confirmé, le nom `jenkins.ikom.mg` et Certbot. Lorsque l’e-mail ACME était laissé vide, `scripts/lib/services.py` levait une `ValueError` et terminait l’étape Jenkins. Cette validation se produisait avant les modifications de l’étape Jenkins.
 
 ## Correctif limité
 
@@ -39,6 +39,6 @@ sudo autokom install --check
 sudo autokom install
 ```
 
-Pendant l’installation, **l’administrateur choisit lui-même** les mêmes options ou les adapte. S’il sélectionne le nouveau domaine `jenkins.ik0m.tech` et le mode Certbot, AUTOKOM demande une adresse e-mail ACME. Une réponse vide ne quitte plus l’installation, elle redemande l’adresse. Le nom résout actuellement via un CNAME vers `ik0m.tech`, qui résout vers l’adresse publique GCP `136.116.89.163` selon les observations de l’administrateur. Cela ne garantit pas, à lui seul, que les ports HTTP/HTTPS sont accessibles depuis Internet ; Certbot vérifiera réellement la validation ACME.
+Pendant l’installation, **l’administrateur choisit lui-même** les mêmes options ou les adapte. S’il sélectionne le nouveau domaine `jenkins.ikom.mg` et le mode Certbot, AUTOKOM demande une adresse e-mail ACME. Une réponse vide ne quitte plus l’installation, elle redemande l’adresse. Le nom résout actuellement via un CNAME vers `ikom.mg`, qui résout vers l’adresse publique GCP `136.116.89.163` selon les observations de l’administrateur. Cela ne garantit pas, à lui seul, que les ports HTTP/HTTPS sont accessibles depuis Internet ; Certbot vérifiera réellement la validation ACME.
 
 **Aucune modification du DNS ou de la configuration AWS n’est autorisée par ce patch.**

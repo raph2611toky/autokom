@@ -107,7 +107,7 @@ class Orchestration(unittest.TestCase):
              patch.object(m,'_commit_nginx',side_effect=commit),patch.object(cf,'create',side_effect=create),\
              patch.object(m,'_wait_dns',return_value=True),\
              patch.object(Path,'is_file',return_value=True),patch.object(m,'run',return_value=SimpleNamespace(returncode=0,stdout='200')):
-            rc=m.apply_one('dia.ik0m.tech',{'port':8464,'supported':True},IP,cf,'ops@example.com',target=HOST,zone=ZONE,nameservers=['kallie.ns.cloudflare.com'])
+            rc=m.apply_one('dia.ikom.mg',{'port':8464,'supported':True},IP,cf,'ops@example.com',target=HOST,zone=ZONE,nameservers=['kallie.ns.cloudflare.com'])
         self.assertEqual(rc,'verified')
         self.assertEqual(events[0][0],'nginx_http')
         self.assertEqual([e for e in events if e[0]=='cloudflare'][0][1],'CNAME')
@@ -118,14 +118,14 @@ class Orchestration(unittest.TestCase):
         with patch.object(m,'_assert_destination_unclaimed'),patch.object(m.socket,'create_connection',return_value=nullcontext()),\
              patch.object(m,'_commit_nginx',side_effect=lambda *a,**k:phases.append(k.get('ssl',False))),\
              patch.object(m,'_wait_dns',return_value=False),patch.object(m,'run',side_effect=AssertionError('no certbot or curl')):
-            self.assertEqual(m.apply_one('dia.ik0m.tech',{'port':8464,'supported':True},IP,cf,'ops@example.com',target=HOST,zone=ZONE),'dns_pending')
+            self.assertEqual(m.apply_one('dia.ikom.mg',{'port':8464,'supported':True},IP,cf,'ops@example.com',target=HOST,zone=ZONE),'dns_pending')
         self.assertEqual(phases,[False])
         self.assertEqual(cf.records(record_name=HOST)[0]['type'],'CNAME')
     def test_no_writes_if_loopback_service_down(self):
         cf=FakeCF()
         with patch.object(m.socket,'create_connection',side_effect=OSError('offline')),patch.object(m,'_commit_nginx',side_effect=AssertionError('should not write')):
             with self.assertRaisesRegex(m.MigrationError,'indisponible'):
-                m.apply_one('dia.ik0m.tech',{'port':8464,'supported':True},IP,cf,'ops@example.com',target=HOST,zone=ZONE)
+                m.apply_one('dia.ikom.mg',{'port':8464,'supported':True},IP,cf,'ops@example.com',target=HOST,zone=ZONE)
         self.assertEqual(len(cf.items),1)  # root A only
     def test_authoritative_cname_may_return_only_name(self):
         def fake_run(args,timeout=5):
@@ -136,10 +136,10 @@ class Orchestration(unittest.TestCase):
         self.assertEqual(m.destination('api.old.example','old.example','new.example'),'api.new.example')
         self.assertEqual(m.destination('dashboard.api.old.example','old.example','new.example'),'dashboard.api.new.example')
     def test_native_picker_receives_real_inventory(self):
-        found={'dia.ik0m.tech':{'supported':True,'port':8464},'other.ik0m.tech':{'supported':False,'port':0}}
-        with patch('autokom_env_manager.select',return_value='dia.ik0m.tech → dia.ikom.mg · 127.0.0.1:8464'):
-            choice=m._choose_service(found,'ik0m.tech','ikom.mg')
-        self.assertEqual(choice[0],'dia.ik0m.tech')
+        found={'dia.ikom.mg':{'supported':True,'port':8464},'other.ikom.mg':{'supported':False,'port':0}}
+        with patch('autokom_env_manager.select',return_value='dia.ikom.mg → dia.ikom.mg · 127.0.0.1:8464'):
+            choice=m._choose_service(found,'ikom.mg','ikom.mg')
+        self.assertEqual(choice[0],'dia.ikom.mg')
     def test_nginx_https_does_not_downgrade_on_retry(self):
         av=self.root/'available';en=self.root/'enabled';av.mkdir();en.mkdir()
         (av/f'autokom-migrate-{HOST}.conf').write_text(m._managed_conf(HOST,8464,True))
@@ -153,7 +153,7 @@ if __name__=='__main__':unittest.main()
 class GuidedCLI(unittest.TestCase):
     def test_choose_service_and_full_plan_from_real_discovery(self):
         cf=FakeCF()
-        site={'dia.ik0m.tech':{'port':8464,'supported':True,'proxy_kind':'upstream','sources':['/etc/nginx/sites-enabled/dia.ik0m.tech.conf']}}
+        site={'dia.ikom.mg':{'port':8464,'supported':True,'proxy_kind':'upstream','sources':['/etc/nginx/sites-enabled/dia.ikom.mg.conf']}}
         calls=[]
         def choose(title,choices,default=1):
             if title.startswith('Service à migrer'):return choices[0]
@@ -177,7 +177,7 @@ class GuidedCLI(unittest.TestCase):
 
     def test_explicit_source_and_a_conversion_requires_two_confirmations(self):
         cf=FakeCF([{'id':'a1','name':HOST,'type':'A','content':IP,'proxied':False,'ttl':120}])
-        site={'dia.ik0m.tech':{'port':8464,'supported':True,'proxy_kind':'upstream','sources':['/etc/nginx/sites-enabled/dia.ik0m.tech.conf']}}
+        site={'dia.ikom.mg':{'port':8464,'supported':True,'proxy_kind':'upstream','sources':['/etc/nginx/sites-enabled/dia.ikom.mg.conf']}}
         opts=[]
         def choose(title,choices,default=1):
             if title.startswith('Migrer '):return 'Créer le domaine en parallèle'
@@ -190,5 +190,5 @@ class GuidedCLI(unittest.TestCase):
              patch('autokom_env_manager.read_env',side_effect=lambda p: {'AUTOKOM_ACME_EMAIL':'ops@example.com'} if 'runtime' in str(p) else {'CLOUDFLARE_ZONE_NAME':ZONE}),\
              patch.object(m,'apply_one',side_effect=lambda *a,**kw:opts.append(kw) or 'verified'),patch.object(m,'ACME',Path(tempfile.mkdtemp())),patch('autokom_domain_progress.LOG_DIR',Path(tempfile.mkdtemp())),\
              patch('builtins.input',side_effect=['','MIGRER','CONVERTIR']):
-            self.assertEqual(m.main(['migrate','--source','dia.ik0m.tech','--apply']),0)
+            self.assertEqual(m.main(['migrate','--source','dia.ikom.mg','--apply']),0)
         self.assertTrue(opts[0]['convert'])

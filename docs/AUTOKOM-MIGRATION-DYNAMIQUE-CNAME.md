@@ -47,7 +47,7 @@ Inventaire lecture seule :
 ```bash
 sudo autokom domains migrate --check
 sudo autokom domains migrate --audit
-sudo autokom domains migrate --source dia.ik0m.tech --audit
+sudo autokom domains migrate --source dia.ikom.mg --audit
 ```
 
 Parcours complet interactif (sélection de service par flèches) :
@@ -59,7 +59,7 @@ sudo autokom domains migrate --apply
 Parcours pour un site précis :
 
 ```bash
-sudo autokom domains migrate --source dia.ik0m.tech --apply
+sudo autokom domains migrate --source dia.ikom.mg --apply
 ```
 
 Cartographie d'une autre ancienne zone, uniquement si la zone cible est associée au token Cloudflare :
@@ -80,7 +80,7 @@ sudo autokom dns cloudflare list
 dig @1.1.1.1 +short A origin.ikom.mg
 dig @1.1.1.1 +short CNAME dia.ikom.mg
 curl -I https://dia.ikom.mg/
-curl -I https://dia.ik0m.tech/
+curl -I https://dia.ikom.mg/
 ```
 
 Le CNAME n'apparaît pas tant que la conversion du A n'a pas été confirmée. Ne pas supprimer l'ancien domaine ou ses enregistrements.

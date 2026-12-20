@@ -5,7 +5,7 @@ Il ne touche pas aux installations Jenkins, Docker, Nginx, MySQL, Grafana, ni au
 
 ## Constat du serveur
 
-- `backend.auto.ik0m.tech` répond `502` car Gunicorn n’est pas encore démarré (`autokom-backend.service inactive`).
+- `backend.auto.ikom.mg` répond `502` car Gunicorn n’est pas encore démarré (`autokom-backend.service inactive`).
 - `autokom app deploy` échoue sur `semgrep scan --config auto --metrics off`.
 - Les sorties de pip/Ansible/Certbot sont écrites sans filtrage dans le terminal de l’assistant.
 

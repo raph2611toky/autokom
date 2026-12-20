@@ -73,8 +73,8 @@ def _derive(legacy, zone, explicit=None):
     zone = _domain(zone)
     if explicit:
         target = _domain(explicit)
-    elif legacy.endswith('.ik0m.tech'):
-        target = legacy[:-len('ik0m.tech')] + zone
+    elif legacy.endswith('.ikom.mg'):
+        target = legacy[:-len('ikom.mg')] + zone
     else:
         raise DomainError('Domaine source non standard : fournir --target explicitement.')
     if not target.startswith('backend.') or not target.endswith('.' + zone) or target == legacy:

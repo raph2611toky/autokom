@@ -8,10 +8,10 @@ const main = readFileSync(new URL('../src/styles/main.css', import.meta.url), 'u
 
 test('quatre logos pointent uniquement vers les domaines des solutions fournis', () => {
   const links = {
-    diakom: 'https://dia.ik0m.tech',
+    diakom: 'https://dia.ikom.mg',
     etakalo: 'https://etakalo.me',
-    safidiko: 'https://safidiko.ik0m.tech',
-    agriconnect: 'https://agriconnect.ik0m.tech',
+    safidiko: 'https://safidiko.ikom.mg',
+    agriconnect: 'https://agriconnect.ikom.mg',
   }
   for (const [name, url] of Object.entries(links)) {
     assert.ok(landing.includes(url), `Lien ${name} manquant`)

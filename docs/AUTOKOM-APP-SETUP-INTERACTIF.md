@@ -11,8 +11,8 @@ Loki, MySQL existantes. Le service Django sera déployé plus tard par `autokom 
 3. AUTOKOM détecte en premier `/etc/autokom/secrets/backend.env`, sinon `/etc/autokom/platform-backend.env`.
 4. Il propose de conserver ou éditer MySQL, SMTP et les paramètres de la GitHub App **des clients**.
    Les mots de passe et secrets sont demandés via `getpass` et ne sont pas affichés.
-5. Il choisit le domaine backend (ex. `backend.auto.ik0m.tech`) et le frontend
-   (ex. `https://auto.ik0m.tech`), le port interne, les workers et le type de reverse proxy :
+5. Il choisit le domaine backend (ex. `backend.auto.ikom.mg`) et le frontend
+   (ex. `https://auto.ikom.mg`), le port interne, les workers et le type de reverse proxy :
    - Nginx géré par AUTOKOM, avec Certbot ou TLS externe ;
    - Nginx déjà existant, **non modifié**, avec TLS existant.
 6. Il lit le plan et tape exactement `INSTALLER` pour confirmer.
@@ -35,8 +35,8 @@ corrigé en 0600 **uniquement lorsque l'installation est confirmée**.
 
 ## Pour ce serveur AWS
 
-- Frontend : `https://auto.ik0m.tech`
-- Backend : `backend.auto.ik0m.tech`
+- Frontend : `https://auto.ikom.mg`
+- Backend : `backend.auto.ikom.mg`
 - Fichier source : `/etc/autokom/secrets/backend.env`
 - MySQL local : `127.0.0.1:3306` (conservé)
 - Runtime conseillé : `systemd` (port local 8172, 2 workers par défaut)
@@ -54,8 +54,8 @@ Pour une prévisualisation reproductible sans prompt :
 ```bash
 sudo autokom app setup \
   --runtime systemd --environment production \
-  --domain backend.auto.ik0m.tech \
-  --frontend https://auto.ik0m.tech \
+  --domain backend.auto.ikom.mg \
+  --frontend https://auto.ikom.mg \
   --email admin@example.org \
   --env-file /etc/autokom/secrets/backend.env \
   --nginx-mode managed --tls-mode certbot \

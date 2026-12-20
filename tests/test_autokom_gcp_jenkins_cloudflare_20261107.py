@@ -111,7 +111,7 @@ class DNSSyncTests(unittest.TestCase):
             p.chmod(0o600)
             with mock.patch.object(dns,'CONFIG',p),mock.patch.object(services,'gcp_public_ipv4',side_effect=AssertionError('should skip')):
                 with redirect_stdout(io.StringIO()):
-                    self.assertIsNone(services.sync_cloudflare_jenkins_domain('jenkins.ik0m.tech'))
+                    self.assertIsNone(services.sync_cloudflare_jenkins_domain('jenkins.ikom.mg'))
 
     def test_public_dns_requires_both_resolvers(self):
         def success(args,**kwargs): return types.SimpleNamespace(stdout=IP+'\n',returncode=0)
@@ -131,7 +131,7 @@ if __name__=='__main__': unittest.main()
 
 class JenkinsURLMigrationTests(unittest.TestCase):
     def test_only_managed_script_allows_previous_url(self):
-        old='https://jenkins.ik0m.tech/'
+        old='https://jenkins.ikom.mg/'
         with tempfile.TemporaryDirectory() as d:
             f=Path(d)/'90-autokom-location.groovy'
             f.write_text("// " + services.MANAGED + "\nlocation.setUrl('"+old+"')\n")
@@ -140,7 +140,7 @@ class JenkinsURLMigrationTests(unittest.TestCase):
             f.write_text("// a custom admin initializer\nlocation.setUrl('"+old+"')\n")
             self.assertIsNone(services.managed_jenkins_previous_url(old,f))
     def test_never_use_symlink_as_managed_location(self):
-        old='https://jenkins.ik0m.tech/'
+        old='https://jenkins.ikom.mg/'
         with tempfile.TemporaryDirectory() as d:
             base=Path(d);f=base/'file';f.write_text("// " + services.MANAGED + "\nlocation.setUrl('"+old+"')\n")
             link=base/'link';link.symlink_to(f)
@@ -153,8 +153,8 @@ class ManagedLocationFlowTests(unittest.TestCase):
             base=RealPath(d)
             xml=base/'jenkins.model.JenkinsLocationConfiguration.xml'
             init=base/'90-autokom-location.groovy'
-            xml.write_text('<root><jenkinsUrl>https://jenkins.ik0m.tech/</jenkinsUrl></root>')
-            init.write_text("// " + services.MANAGED + "\nlocation.setUrl('https://jenkins.ik0m.tech/')\n")
+            xml.write_text('<root><jenkinsUrl>https://jenkins.ikom.mg/</jenkinsUrl></root>')
+            init.write_text("// " + services.MANAGED + "\nlocation.setUrl('https://jenkins.ikom.mg/')\n")
             def location_path(value):
                 original=str(value)
                 if original.endswith('jenkins.model.JenkinsLocationConfiguration.xml'): return xml
@@ -168,9 +168,9 @@ class ManagedLocationFlowTests(unittest.TestCase):
                     options=types.SimpleNamespace(domain=HOST,tls='certbot')
                     services.configure_jenkins_url(options)
                 content=init.read_text()
-                self.assertIn('https://jenkins.ik0m.tech/',content)
                 self.assertIn('https://jenkins.ikom.mg/',content)
-                self.assertIn("current == 'https://jenkins.ik0m.tech/'",content)
+                self.assertIn('https://jenkins.ikom.mg/',content)
+                self.assertIn("current == 'https://jenkins.ikom.mg/'",content)
                 self.assertEqual(services.os.environ.get('AUTOKOM_JENKINS_URL_CHANGED'),'1')
             finally:
                 if previous is None: services.os.environ.pop('AUTOKOM_JENKINS_URL_CHANGED',None)

@@ -36,7 +36,7 @@ sudo autokom install
 sudo autokom status
 ```
 
-Conserver le domaine Jenkins `jenkins.ik0m.tech`, MySQL, la configuration du
+Conserver le domaine Jenkins `jenkins.ikom.mg`, MySQL, la configuration du
 pare-feu et les confirmations d'accès Docker demandées par l'administrateur.
 Ce correctif ne déplace ni ne restaure les données AWS. Ne pas basculer
 Cloudflare ou arrêter AWS avant la validation des services GCP.

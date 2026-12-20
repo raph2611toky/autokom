@@ -170,7 +170,7 @@ Le mode `environments` est ici une **classification des zones** : il ne crée pa
 - Une option BIND déjà personnalisée ou une zone existante non gérée déclenche un refus, plutôt qu'un remplacement destructeur.
 - TCP **et** UDP sur le port 53 doivent être autorisés par les pare-feu réseau AWS/GCP ET le pare-feu OS ; pas d'ouverture automatique.
 - Prévoir surveillance SOA/NS, expiration du domaine et de l'IP publique, sauvegarde chiffrée hors site des fichiers TSIG et des zones.
-- Pour publier des services clients AUTOKOM, ne confondez pas `ikom.mg` avec les anciens domaines `ik0m.tech` (chiffre zéro dans `ik0m`). Ce patch n'effectue aucune migration des URL applicatives.
+- Pour publier des services clients AUTOKOM, ne confondez pas `ikom.mg` avec les anciens domaines `ikom.mg` (chiffre zéro dans `ik0m`). Ce patch n'effectue aucune migration des URL applicatives.
 
 Références : https://developers.cloudflare.com/dns/zone-setups/zone-transfers/ , https://developers.cloudflare.com/dns/manage-dns-records/how-to/subdomains-outside-cloudflare/ , https://ubuntu.com/server/docs/how-to/networking/install-dns/ .
 

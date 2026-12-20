@@ -70,7 +70,7 @@ Le broker/worker sont redémarrés par Ansible. **Ne pas relancer Jenkins et ne 
 
 Dans `journalctl -u autokom-platform-broker.service`, la phase et la catégorie de toute erreur seront indiquées sans sortie sensible. Dans l'interface, le Journal technique enregistrera davantage d'étapes pour les **nouvelles publications**. Pour les réparations automatiques sans nouvelle publication, le journal systemd du réconciliateur demeure la source d'observation ; les informations de la fiche Domaine seront mises à jour par le backend.
 
-L'erreur Certbot préexistante de renouvellement de `loki.ik0m.tech` (`cert.pem` non symbolique) est **distincte** du `TypeError` : ce correctif ne modifie pas les certificats d'autres services.
+L'erreur Certbot préexistante de renouvellement de `loki.ikom.mg` (`cert.pem` non symbolique) est **distincte** du `TypeError` : ce correctif ne modifie pas les certificats d'autres services.
 
 ## Validation hors production
 

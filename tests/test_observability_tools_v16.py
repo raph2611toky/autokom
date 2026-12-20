@@ -151,7 +151,7 @@ if __name__=='__main__':unittest.main()
 class AuthPortal(unittest.TestCase):
     def test_auth_request_no_basic_popup(self):
         from auth_portal import migrate_vhost
-        before=o.vhost_content('prom.ik0m.tech',9090,prometheus=True,gated=False)
+        before=o.vhost_content('prom.ikom.mg',9090,prometheus=True,gated=False)
         after=migrate_vhost(before)
         self.assertNotIn('auth_basic_user_file',after)
         self.assertIn('auth_request /internal/autokom/authz',after)
@@ -168,7 +168,7 @@ class AuthPortal(unittest.TestCase):
     def test_authelia_probe_fail_closed(self):
         from auth_portal import authelia_probe
         with patch('urllib.request.OpenerDirector.open',side_effect=ConnectionRefusedError):
-            self.assertFalse(authelia_probe('prometheus.ik0m.tech'))
+            self.assertFalse(authelia_probe('prometheus.ikom.mg'))
 
 class PreserveExisting(unittest.TestCase):
     def test_node_public_existing_requires_intervention(self):

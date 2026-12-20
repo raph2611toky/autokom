@@ -48,10 +48,10 @@ const stages = {
 
 // Logos fournis par IKOM : aucune fiche ou statistique n'est générée autour des liens.
 const deployedSolutions = [
-  { name: 'DiaKom', url: 'https://dia.ik0m.tech', logo: '/solutions/diakom.webp' },
+  { name: 'DiaKom', url: 'https://dia.ikom.mg', logo: '/solutions/diakom.webp' },
   { name: 'Etakalo', url: 'https://etakalo.me', logo: '/solutions/etakalo.webp' },
-  { name: 'Safidiko', url: 'https://safidiko.ik0m.tech', logo: '/solutions/safidiko.webp' },
-  { name: 'AgriConnect', url: 'https://agriconnect.ik0m.tech', logo: '/solutions/agriconnect.webp' },
+  { name: 'Safidiko', url: 'https://safidiko.ikom.mg', logo: '/solutions/safidiko.webp' },
+  { name: 'AgriConnect', url: 'https://agriconnect.ikom.mg', logo: '/solutions/agriconnect.webp' },
 ]
 
 function introInitiallyVisible() {

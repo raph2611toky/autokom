@@ -29,8 +29,8 @@ class SetupTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_domain_security(self):
-        self.assertEqual(app.validate_domain('API.IK0M.TECH.'), 'api.ik0m.tech')
-        for host in ('localhost', '*.ik0m.tech', 'bad.ik0m.tech; rm -rf /', 'bad..example.com'):
+        self.assertEqual(app.validate_domain('API.ikom.mg.'), 'api.ikom.mg')
+        for host in ('localhost', '*.ikom.mg', 'bad.ikom.mg; rm -rf /', 'bad..example.com'):
             with self.subTest(host=host), self.assertRaises(app.AppError):
                 app.validate_domain(host)
 
@@ -79,8 +79,8 @@ class SetupTests(unittest.TestCase):
              mock.patch.object(app, 'secure_env_write') as write_env, \
              mock.patch.object(app, 'create_user') as create_user, \
              redirect_stdout(io.StringIO()) as out:
-            result = app.main(['setup', '--domain', 'backend.auto.ik0m.tech',
-                '--frontend', 'https://auto.ik0m.tech','--email', 'admin@ik0m.tech',
+            result = app.main(['setup', '--domain', 'backend.auto.ikom.mg',
+                '--frontend', 'https://auto.ikom.mg','--email', 'admin@ikom.mg',
                 '--runtime','systemd','--check'])
             self.assertEqual(result, 0)
             self.assertIn('aucune modification', out.getvalue())
@@ -89,8 +89,8 @@ class SetupTests(unittest.TestCase):
 
     def test_docker_local_db_is_rejected(self):
         from argparse import Namespace
-        opts = Namespace(runtime='docker', environment='production', domain='backend.auto.ik0m.tech',
-            email='admin@ik0m.tech', frontend='https://auto.ik0m.tech', port=8172, workers=2,
+        opts = Namespace(runtime='docker', environment='production', domain='backend.auto.ikom.mg',
+            email='admin@ikom.mg', frontend='https://auto.ikom.mg', port=8172, workers=2,
             provision_db=False, nginx_mode='managed', tls_mode='certbot')
         settings = {'DB_NAME':'db','DB_USER':'app','DB_PASSWORD':'pw', 'DB_HOST':'127.0.0.1',
             'EMAIL_BACKEND':'django.core.mail.backends.smtp.EmailBackend',
@@ -102,8 +102,8 @@ class SetupTests(unittest.TestCase):
 
     def test_required_preprod_tls(self):
         from argparse import Namespace
-        opts = Namespace(runtime='systemd', environment='production', domain='backend.auto.ik0m.tech',
-            email='admin@ik0m.tech', frontend='https://auto.ik0m.tech', port=8172, workers=2,
+        opts = Namespace(runtime='systemd', environment='production', domain='backend.auto.ikom.mg',
+            email='admin@ikom.mg', frontend='https://auto.ikom.mg', port=8172, workers=2,
             provision_db=False, nginx_mode='managed', tls_mode='none')
         settings = {'DB_NAME':'db','DB_USER':'app','DB_PASSWORD':'pw', 'DB_HOST':'127.0.0.1',
             'EMAIL_BACKEND':'django.core.mail.backends.smtp.EmailBackend',
