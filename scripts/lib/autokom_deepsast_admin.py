@@ -73,7 +73,18 @@ def fetch_weights(repo, target, cache):
         raise RuntimeError('Téléchargement LFS échoué. Vérifier le réseau et les droits sur origin.') from None
 
 
+def _stage_module(base=BASE):
+    """Copier le module autonome dans BASE (755, lisible) : l'arbre source est root-only (0o700)."""
+    src = PROD / 'scripts/runtime/autokom_deep_sast.py'
+    if not src.is_file():
+        src = STAGE / 'scripts/runtime/autokom_deep_sast.py'
+    dst = base / 'autokom_deep_sast.py'
+    shutil.copyfile(src, dst)
+    dst.chmod(0o644)
+
+
 def probe(base=BASE):
+    _stage_module(base)
     code = ('import json,sys,tempfile; from pathlib import Path; '
             'sys.path.insert(0,sys.argv[1]); from autokom_deep_sast import infer; '
             'tmp=tempfile.TemporaryDirectory(); root=Path(tmp.name); '
@@ -81,7 +92,7 @@ def probe(base=BASE):
             'report=infer(root,Path(sys.argv[2]),[{"path":"demo.py","start":{"line":1},"end":{"line":1}}]); '
             'assert report["status"]=="COMPLETE" and report["analyzed"]==1')
     run(['runuser', '-u', 'autokom-builder', '--', str(base / 'venv/bin/python'),
-         '-I', '-c', code, str(PROD / 'scripts/runtime'), str(base / 'model')],
+         '-I', '-c', code, str(base), str(base / 'model')],
         timeout=150, env={**os.environ, 'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1'})
 
 
