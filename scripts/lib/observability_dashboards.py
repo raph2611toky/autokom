@@ -4,7 +4,12 @@ from pathlib import Path
 
 PROVIDER = Path('/etc/grafana/provisioning/dashboards/autokom.yaml')
 DIRECTORY = Path('/var/lib/grafana/dashboards/autokom')
-MARKER = 'autokom-managed'
+# Marque d'affichage neutre (rebrand). Les CHEMINS, les UID des dashboards et la
+# datasource restent stables : seuls les libellés visibles changent, pour ne
+# casser ni les liens ni le provisioning de la datasource.
+BRAND = 'Observ'
+BRAND_SLUG = 'observ'
+MARKER = BRAND_SLUG + '-managed'
 
 
 def dashboards(uid, jenkins_job):
@@ -20,7 +25,7 @@ def dashboards(uid, jenkins_job):
                 'fieldConfig':{'defaults':{'unit':unit},'overrides':[]},
                 'targets':[{'refId':'A','expr':expr,'legendFormat':'{{instance}} {{name}} {{mountpoint}} {{__name__}}','datasource':ds}],
                 'options':{'legend':{'displayMode':'table','placement':'bottom'},'tooltip':{'mode':'multi'}}})
-        return {'uid':'autokom-'+slug,'title':'AUTOKOM · '+title,'tags':[MARKER,'autokom'],
+        return {'uid':'autokom-'+slug,'title':BRAND+' · '+title,'tags':[MARKER,BRAND_SLUG],
                 'schemaVersion':39,'version':1,'editable':False,'refresh':'30s',
                 'time':{'from':'now-1h','to':'now'},'timezone':'browser','description':description,
                 'templating':{'list':[{'name':name,'label':name,'type':'query','datasource':ds,
@@ -71,10 +76,10 @@ def dashboards(uid, jenkins_job):
 
 def planned_files(uid, job):
     import yaml
-    provider={'apiVersion':1,'providers':[{'name':'autokom','orgId':1,'folder':'AUTOKOM',
+    provider={'apiVersion':1,'providers':[{'name':'autokom','orgId':1,'folder':BRAND,
         'type':'file','disableDeletion':True,'allowUiUpdates':False,'updateIntervalSeconds':30,
         'options':{'path':str(DIRECTORY)}}]}
-    result={PROVIDER:'# AUTOKOM MANAGED dashboards\n'+yaml.safe_dump(provider,sort_keys=False)}
+    result={PROVIDER:'# '+BRAND.upper()+' MANAGED dashboards\n'+yaml.safe_dump(provider,sort_keys=False)}
     for dash in dashboards(uid,job):
         result[DIRECTORY/(dash['uid']+'.json')]=json.dumps(dash,ensure_ascii=False,indent=2)+'\n'
     return result
@@ -96,7 +101,7 @@ def provision(o):
         if path.exists():
             old=path.read_text()
             try:
-                managed=(old.startswith('# AUTOKOM MANAGED') if path==PROVIDER
+                managed=(old.startswith('# '+BRAND.upper()+' MANAGED') if path==PROVIDER
                          else MARKER in json.loads(old).get('tags',[]))
             except (ValueError,AttributeError):
                 managed=False
@@ -118,4 +123,4 @@ def verify(o, auth):
                 raise ValueError('UID différent')
         except (ValueError,KeyError,TypeError) as exc:
             raise o.SetupError('Dashboard Grafana invalide : '+dash['uid']) from exc
-    o.out('✓','Grafana API : quatre dashboards AUTOKOM chargés')
+    o.out('✓','Grafana API : quatre dashboards '+BRAND+' chargés')
