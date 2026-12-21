@@ -215,6 +215,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
     if (form.domainMode === 'custom' && (domainMatch || /nom de domaine/i.test(message))) {
       setDomainFieldError((domainMatch?.[1] || message).trim())
       setNotice(null)
+      setStep(1)
       return message
     }
     setNotice({ type:'error', text:message })
@@ -279,7 +280,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
   async function downloadCustomDomainGuide() {
     if (busy || !API_AVAILABLE || form.domainMode !== 'custom') return
     let host
-    setDomainFieldError('')
+    setDomainFieldError(''); setNotice(null)
     try { host = normalizeDnsHostname(form.domain) }
     catch (error) { setDomainFieldError(errorText(error)); return }
     const saved = await save()
@@ -323,7 +324,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
   }
   const configuration = useMemo(() => ({ version:1, project:{name:form.projectName,environment:form.environment,...(form.wireguardOnly && (form.environment === 'staging' || PLATFORM_PREPROD && form.environment === 'production') ? {wireguard_only:true} : {})},source:{provider:'github',repository_id:form.githubRepositoryId,repository:form.repositorySlug,branch:form.branch,workdir:form.workdir},build,hosting:{offer:form.resourcePlan,pricing_plan:form.pricingPlan,billing_period:form.billingPeriod,resources,high_availability_requested:false,domain_mode:form.domainMode,domain:form.domain},pipeline:{mode:form.pipelineMode,auto_deploy_requested:form.autoDeploy,services:form.services},source_detection:analysis?{framework:analysis.framework,runtime:analysis.runtime,confidence:analysis.confidence}:null }),[form,analysis])
   function exportProject() { if (projectError) { setNotice({type:'error',text:projectError}); return } downloadJson(configuration,`${form.projectName.replace(/[^a-z0-9-_]/gi,'-') || 'autokom'}-config.json`);setNotice({type:'success',text:'Configuration téléchargée.'}) }
-  function reset(){setForm({...INITIAL, ...planToDeployment(getPreferredPlan()), billingPeriod:getBillingPeriod(), ...(API_AVAILABLE ? {pipelineMode:'devops'} : {})});setStep(0);setAnalysis(null);setNotice(null);setRemoteIds(null);setServerPreview(null);setLaunchStage('');launchKey.current=null;preparedLaunch.current=null;setNamePreview(null);retryNameCheck(n=>n+1)}
+  function reset(){setDomainFieldError('');setForm({...INITIAL, ...planToDeployment(getPreferredPlan()), billingPeriod:getBillingPeriod(), ...(API_AVAILABLE ? {pipelineMode:'devops'} : {})});setStep(0);setAnalysis(null);setNotice(null);setRemoteIds(null);setServerPreview(null);setLaunchStage('');launchKey.current=null;preparedLaunch.current=null;setNamePreview(null);retryNameCheck(n=>n+1)}
   async function previewPipeline(sqliteApproved = false) {
     if (API_AVAILABLE) {
       if (busy || editLoading || editError || !nameCheckReady) return

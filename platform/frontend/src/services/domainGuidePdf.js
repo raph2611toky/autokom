@@ -49,7 +49,7 @@ async function loadLogoAsset(url = '/autokom-logo.png') {
       img.onerror = () => reject(new Error('logo-load-failed'))
       img.src = url
     })
-    const max = 42
+    const max = 128
     const ratio = Math.min(max / image.naturalWidth, max / image.naturalHeight, 1)
     const width = Math.max(1, Math.round(image.naturalWidth * ratio))
     const height = Math.max(1, Math.round(image.naturalHeight * ratio))
@@ -88,15 +88,17 @@ export async function dnsGuidePdfBytes(guide, { logoUrl = '/autokom-logo.png' } 
   }
   const start = () => {
     commands = []
-    commands.push('0.87 0.38 0.13 rg 44 790 58 4 re f')
+    commands.push('0.87 0.38 0.13 rg 44 800 58 4 re f')
     if (logo) {
-      commands.push(`q ${logo.width} 0 0 ${logo.height} 44 736 cm /${imageName} Do Q`)
+      const scale = 42 / Math.max(logo.width, logo.height)
+      const width = (logo.width * scale).toFixed(2), height = (logo.height * scale).toFixed(2)
+      commands.push(`q ${width} 0 0 ${height} 44 748 cm /${imageName} Do Q`)
       text('AUTOKOM', 96, 766, 12, 'F2', '0.65 0.27 0.08')
     } else {
       text('AUTOKOM', 44, 766, 12, 'F2', '0.65 0.27 0.08')
     }
-    text('Configuration DNS', 44, 723, 25, 'F2')
-    y = 694
+    text('Configuration DNS', 44, 715, 25, 'F2')
+    y = 686
   }
   const ensure = height => { if (y - height < 82) { finish(); start() } }
   const paragraph = (value, font = 'F1', size = 11, max = 77, color = '0.35 0.39 0.44') => {
@@ -111,22 +113,23 @@ export async function dnsGuidePdfBytes(guide, { logoUrl = '/autokom-logo.png' } 
   start()
   paragraph(guide.host, 'F3', 11, 72, '0.30 0.34 0.40')
   paragraph(guide.custom
-    ? 'Enregistrements DNS à créer chez votre fournisseur.'
+    ? (guide.complete ? 'Enregistrements DNS à créer chez votre fournisseur.' : 'Guide provisoire : preuve TXT indisponible.')
     : 'Sous-domaine géré automatiquement par AUTOKOM.', 'F1', 11, 80, '0.35 0.39 0.44')
 
   for (const row of guide.records) {
     const names = wrap(row.name, 74)
-    const values = wrap(row.value, 80)
-    const height = 74 + 14 * (Math.max(0, names.length - 1) + Math.max(0, values.length - 1))
+    const values = wrap(row.value, 92)
+    const height = 100 + 14 * (Math.max(0, names.length - 1) + Math.max(0, values.length - 1))
     ensure(height + 14)
     commands.push(`0.96 0.97 0.98 rg 44 ${y - height} 507 ${height} re f`)
     text(`TYPE : ${row.type}     TTL : ${row.ttl} s`, 56, y - 20, 12, 'F2')
+    if (row.type === 'A' && row.mode) text(row.mode, 275, y - 20, 10, 'F1', '0.35 0.39 0.44')
     text('Nom / hôte', 56, y - 40, 10, 'F2')
     let offset = y - 54
     for (const lineValue of names) { text(lineValue, 56, offset, 10.5, 'F3'); offset -= 14 }
     text('Valeur / cible', 56, offset, 10, 'F2'); offset -= 14
     for (const lineValue of values) {
-      text(lineValue, 56, offset, lineValue.length <= 72 ? 10.5 : 9, 'F3')
+      text(lineValue, 56, offset, lineValue.length <= 72 ? 10.5 : 8.5, 'F3')
       offset -= 14
     }
     y -= height + 16

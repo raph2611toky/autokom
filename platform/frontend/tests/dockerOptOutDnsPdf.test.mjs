@@ -34,13 +34,15 @@ test('custom DNS PDF uses actual A and unique TXT with a concise layout', async(
     {type:'A',name:host,value:setup.ingress_ipv4,ttl:300},
     {type:'TXT',name:domain.verification.hostname,value:domain.verification.value,ttl:300},
   ])
-  assert.equal(guide.notes.length,0)
+  assert.match(guide.notes.join(' '),/HTTP-01/) // HTML guide keeps its original information
   const pdf=Buffer.from(await dnsGuidePdfBytes(guide)).toString('ascii')
   assert.match(pdf,/^%PDF-1\.4/)
   assert.match(pdf,/203\.0\.113\.19/)
   assert.match(pdf,/_autokom-challenge\.www\.example\.org/)
   assert.match(pdf,/TTL : 300 s/)
-  assert.doesNotMatch(pdf,/Configuration et activation/)
+  assert.doesNotMatch(pdf,/Configuration et activation|HTTP-01|TTL conseill|Param.tres publics/)
+  assert.match(pdf,/DNS uniquement/)
+  assert.ok(pdf.includes(domain.verification.value))
   const xref=Number(pdf.match(/startxref\n(\d+)/)[1]);assert.equal(pdf.slice(xref,xref+4),'xref')
   const offsets=pdf.slice(xref).match(/\d{10} 00000 n /g)
   offsets.forEach((entry,i)=>assert.ok(pdf.slice(Number(entry.slice(0,10))).startsWith(`${i+1} 0 obj`)))
