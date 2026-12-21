@@ -24,21 +24,23 @@ test('Dockerfile checkbox uses managed recipe only when checked; uncheck restore
   const page=readFileSync(new URL('../src/pages/Deploy.jsx',import.meta.url),'utf8')
   assert.match(page,/type="checkbox" checked=\{ignoreDockerfile\}/)
   assert.match(page,/publicationProfiles\.length > 1/)
+  assert.match(page,/aria-invalid=\{Boolean\(domainFieldError\)\}/)
 })
 
-test('custom DNS PDF uses actual A and unique TXT, recommended TTL and correct activation procedure',()=>{
+test('custom DNS PDF uses actual A and unique TXT with a concise layout', async()=>{
   const guide=dnsGuideData(domain,setup)
   assert.equal(guide.complete,true)
   assert.deepEqual(guide.records.map(({type,name,value,ttl})=>({type,name,value,ttl})),[
     {type:'A',name:host,value:setup.ingress_ipv4,ttl:300},
     {type:'TXT',name:domain.verification.hostname,value:domain.verification.value,ttl:300},
   ])
-  assert.match(guide.notes.join(' '),/HTTP-01 \(port 80 public\)/)
-  const pdf=Buffer.from(dnsGuidePdfBytes(guide)).toString('ascii')
+  assert.equal(guide.notes.length,0)
+  const pdf=Buffer.from(await dnsGuidePdfBytes(guide)).toString('ascii')
   assert.match(pdf,/^%PDF-1\.4/)
   assert.match(pdf,/203\.0\.113\.19/)
   assert.match(pdf,/_autokom-challenge\.www\.example\.org/)
   assert.match(pdf,/TTL : 300 s/)
+  assert.doesNotMatch(pdf,/Configuration et activation/)
   const xref=Number(pdf.match(/startxref\n(\d+)/)[1]);assert.equal(pdf.slice(xref,xref+4),'xref')
   const offsets=pdf.slice(xref).match(/\d{10} 00000 n /g)
   offsets.forEach((entry,i)=>assert.ok(pdf.slice(Number(entry.slice(0,10))).startsWith(`${i+1} 0 obj`)))
@@ -56,7 +58,7 @@ test('download creates a real PDF Blob and filename, without HTML printing',asyn
   try {
     URL.createObjectURL=file=>{blob=file;return 'blob:test'};URL.revokeObjectURL=()=>{}
     globalThis.document={createElement:()=>link={click(){this.clicked=true},remove(){}},body:{appendChild(){}}}
-    downloadDnsGuide(domain,setup)
+    await downloadDnsGuide(domain,setup)
     assert.equal(blob.type,'application/pdf');assert.equal(link.download,`Guide-DNS-AUTOKOM-${host}.pdf`);assert.equal(link.clicked,true)
     assert.equal(Buffer.from(await blob.arrayBuffer()).subarray(0,5).toString(),'%PDF-')
   } finally {globalThis.document=originalDocument;URL.createObjectURL=originalCreate;URL.revokeObjectURL=originalRevoke}

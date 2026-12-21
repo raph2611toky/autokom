@@ -198,8 +198,8 @@ export default function LiveSites({ navigate, projectId = null }) {
     }, 'Domaine réservé. AUTOKOM prépare automatiquement DNS et HTTPS pour les sous-domaines gérés.')
   }
 
-  function guide(domain) {
-    try { downloadDnsGuide(domain, dnsSetup); setError('') }
+  async function guide(domain) {
+    try { await downloadDnsGuide(domain, dnsSetup); setError('') }
     catch (err) { setError(errorText(err)) }
   }
 

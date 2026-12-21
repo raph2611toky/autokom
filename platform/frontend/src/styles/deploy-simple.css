@@ -192,3 +192,16 @@
 
 .ak-deploy-single-node-note { display:flex; align-items:flex-start; gap:9px; margin:15px 0 0; padding:12px 14px; border:1px solid var(--ak-border); background:var(--ak-surface-2); color:var(--ak-muted); font-size:12px; line-height:1.55; }
 .ak-deploy-single-node-note svg { flex:0 0 auto; color:var(--ak-accent); margin-top:1px; }
+
+
+.ak-domain-field input[aria-invalid="true"] {
+  border-color: #f06a79 !important;
+  box-shadow: 0 0 0 2px rgba(240,106,121,.12);
+}
+.ak-domain-field .ak-field-error {
+  display: block;
+  margin-top: 7px;
+  color: #f06a79;
+  font-size: 12px;
+  line-height: 1.5;
+}

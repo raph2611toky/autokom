@@ -59,6 +59,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
   }, [editProjectId])
   const [branches, setBranches] = useState([])
   const [notice, setNotice] = useState(null)
+  const [domainFieldError, setDomainFieldError] = useState('')
   // Notifications temporaires ; les erreurs permanentes restent dans les formulaires.
   useEffect(() => {
     if (!notice) return
@@ -208,7 +209,20 @@ export default function Deploy({ navigate, editProjectId = '' }) {
   const staticReady = environmentReady && analysisStatus === 'ready' && supportedFrontend(analysis, currentProfile) && validGitSourcePath(form.workdir)
   const companionKind = API_AVAILABLE && staticReady ? companionSuggestion({analysis, selectedProfile:currentProfile, sourcePath:form.workdir, isEditing:Boolean(editingProjectId), status:analysisStatus}) : null
 
+  const showFormError = error => {
+    const message = errorText(error)
+    const domainMatch = message.match(/(?:^|·\s*)domain\s*:\s*(.+?)(?:$|\s*·\s*)/i)
+    if (form.domainMode === 'custom' && (domainMatch || /nom de domaine/i.test(message))) {
+      setDomainFieldError((domainMatch?.[1] || message).trim())
+      setNotice(null)
+      return message
+    }
+    setNotice({ type:'error', text:message })
+    return message
+  }
+
   useEffect(() => { if (!API_AVAILABLE) try { localStorage.setItem(KEY,JSON.stringify(drafts)) } catch {} }, [drafts])
+  useEffect(() => { if (form.domainMode !== 'custom' && domainFieldError) setDomainFieldError('') }, [form.domainMode, domainFieldError])
 
   useEffect(() => {
     if (API_AVAILABLE || step === 0 || !form.githubRepositoryId || !form.branch) {
@@ -265,8 +279,9 @@ export default function Deploy({ navigate, editProjectId = '' }) {
   async function downloadCustomDomainGuide() {
     if (busy || !API_AVAILABLE || form.domainMode !== 'custom') return
     let host
+    setDomainFieldError('')
     try { host = normalizeDnsHostname(form.domain) }
-    catch (error) { setNotice({type:'error', text:errorText(error)}); return }
+    catch (error) { setDomainFieldError(errorText(error)); return }
     const saved = await save()
     if (!saved) return
     setBusy(true)
@@ -274,15 +289,16 @@ export default function Deploy({ navigate, editProjectId = '' }) {
       const data = await projectsApi.domains(saved.projectId, saved.environmentId)
       const domain = (data?.domains || []).find(item => item.hostname === host && (item.domain_type || item.type) === 'CUSTOM')
       if (!domain?.verification?.value) throw new Error('Domaine réservé, mais preuve TXT indisponible. Réessayez depuis Sites & domaines.')
-      downloadDnsGuide(domain, data.dns_setup, {requireComplete:true})
+      await downloadDnsGuide(domain, data.dns_setup, { requireComplete:true })
+      setDomainFieldError('')
       setNotice({type:'success', text:'Projet enregistré. Guide DNS PDF téléchargé ; aucun déploiement lancé.'})
-    } catch (error) { setNotice({type:'error', text:errorText(error)}) }
+    } catch (error) { showFormError(error) }
     finally { setBusy(false) }
   }
   async function save() {
     if (API_AVAILABLE) {
       if (busy || !nameCheckReady || projectError || analysisStatus !== 'ready') { setNotice({ type: 'error', text: projectError || 'Ouvrez Configuration et attendez la détection réelle du projet avant d’enregistrer.' }); return }
-      setBusy(true); setNotice(null)
+      setBusy(true); setNotice(null); setDomainFieldError('')
       try {
         const checked = verifiedDeploymentForm(form, analysis)
         if (form.frontendEnvTouched && currentProfile !== DOCKERFILE_PROFILE && !BACKEND_PROFILES.includes(currentProfile)) publicEnvForFramework(form.frontendEnv, analysis, currentProfile)
@@ -295,7 +311,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
         setServerPreview(null)
         setNotice({ type: 'success', text: 'Votre projet a été enregistré.' })
         return saved
-      } catch (error) { setNotice({ type: 'error', text: errorText(error) }); return null }
+      } catch (error) { showFormError(error); return null }
       finally { setBusy(false) }
     }
 
@@ -356,7 +372,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
         } else {
           navigate(editingProjectId ? `/projects/${ids.projectId}/deployments/${response.deployment.id}` : `/projects/${ids.projectId}`)
         }
-      } catch (error) { setNotice({ type: 'error', text: errorText(error) }) }
+      } catch (error) { showFormError(error) }
       finally { setBusy(false); setLaunchStage('') }
       return
     }
@@ -431,7 +447,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
               <span className="ak-offer-top"><span className="ak-offer-name">{plan.name}</span></span><strong>{plan.tagline}</strong>
             </button>)}
           </div>}
-          <div className="ak-essentials"><label className="field"><span>Type de publication</span><select value={form.pipelineMode} onChange={e=>update({pipelineMode:e.target.value})}><option value="devsecops">Protection renforcée</option><option value="devops">Standard</option></select></label><label className="field"><span>Environnement</span><select value={form.environment} onChange={e=>update({environment:e.target.value, wireguardOnly:false, ...(e.target.value === 'staging' ? {domainMode:'autokom', domain:''} : {})})}><option value="" disabled>Choisir un environnement</option><option value="staging">Préproduction</option><option value="production">Production</option></select></label><label className="field"><span>Domaine</span><select value={form.domainMode} onChange={e=>update({domainMode:e.target.value})}><option value="autokom">Sous-domaine AUTOKOM</option>{!PLATFORM_PREPROD && form.environment !== 'staging' && <option value="custom">Domaine personnalisé</option>}</select></label>{form.domainMode==='custom'&&<label className="field"><span>Nom de domaine</span><input value={form.domain} onChange={e=>update({domain:e.target.value})} placeholder="app.exemple.com"/></label>}</div>
+          <div className="ak-essentials"><label className="field"><span>Type de publication</span><select value={form.pipelineMode} onChange={e=>update({pipelineMode:e.target.value})}><option value="devsecops">Protection renforcée</option><option value="devops">Standard</option></select></label><label className="field"><span>Environnement</span><select value={form.environment} onChange={e=>update({environment:e.target.value, wireguardOnly:false, ...(e.target.value === 'staging' ? {domainMode:'autokom', domain:''} : {})})}><option value="" disabled>Choisir un environnement</option><option value="staging">Préproduction</option><option value="production">Production</option></select></label><label className="field"><span>Domaine</span><select value={form.domainMode} onChange={e=>{ setDomainFieldError(''); update({domainMode:e.target.value}) }}><option value="autokom">Sous-domaine AUTOKOM</option>{!PLATFORM_PREPROD && form.environment !== 'staging' && <option value="custom">Domaine personnalisé</option>}</select></label>{form.domainMode==='custom'&&<label className="field ak-domain-field"><span>Nom de domaine</span><input value={form.domain} onChange={e=>{ if (domainFieldError) setDomainFieldError(''); update({domain:e.target.value}) }} placeholder="app.exemple.com" aria-invalid={Boolean(domainFieldError)} aria-describedby={domainFieldError ? 'ak-domain-error' : undefined}/>{domainFieldError && <small id="ak-domain-error" className="ak-field-error" role="alert">{domainFieldError}</small>}</label>}</div>
           {API_AVAILABLE && form.domainMode === 'custom' && <div className="ak-domain-instructions">
             <strong>Configuration de votre domaine</strong><p>Enregistrez le projet pour obtenir les enregistrements A et TXT réels, avec les noms, valeurs et TTL. Aucun déploiement n’est lancé par ce bouton.</p>
             <button type="button" className="button-outline" disabled={busy || !staticReady || !nameCheckReady || Boolean(projectError) || !form.domain.trim()} onClick={downloadCustomDomainGuide}><Download size={16}/> Enregistrer et télécharger le PDF DNS</button>
