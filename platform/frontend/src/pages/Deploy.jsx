@@ -12,7 +12,7 @@ import { API_AVAILABLE, PLATFORM_PREPROD } from '../config/runtime.js'
 import { deploymentsApi } from '../services/deploymentsApi.js'
 import { stackApi } from '../services/stackApi.js'
 import { gitApi, projectsApi } from '../services/projectsApi.js'
-import { billingApi } from '../services/billingApi.js'
+import { billingApi, canUseDevSecOps, permittedPublicationMode } from '../services/billingApi.js'
 import { downloadDnsGuide, normalizeDnsHostname } from '../services/domainGuide.js'
 import { errorText, saveRemoteProject, prepareRemoteDeployment, getRemoteProjectDetail, remoteProjectToForm, verifiedDeploymentForm } from '../services/projectWorkflow.js'
 import { detectSource, recommendFrontendCommands, frontendProfile, availableFrontendProfiles, supportedFrontend, BACKEND_PROFILES, DOCKERFILE_PROFILE, managedProfileOnDockerToggle } from '../services/sourceAnalysis.js'
@@ -114,14 +114,6 @@ export default function Deploy({ navigate, editProjectId = '' }) {
             if (result.project?.status === 'ARCHIVED') throw new Error('Un projet archivé doit être restauré avant de modifier sa configuration.')
             setForm(current => ({ ...current, ...remoteProjectToForm(result) }))
             setRemoteIds({ backendProjectId: remoteId, backendEnvironmentId: result.environment.id })
-            projectsApi.offers(remoteId, result.environment.id).then(info => {
-              if (!active) return
-              const granted = info?.entitlement
-              if (granted?.status !== 'ACTIVE') return
-              const selected = Number(granted.max_instances) >= 2 ? 'pro' :
-                granted.resource_plan_code === 'starter' ? 'free' : 'essential'
-              setForm(old => ({ ...old, pricingPlan: selected, resourcePlan: selected === 'free' ? 'free' : 'adapted' }))
-            }).catch(() => {})
             setStep(1)
           }).catch(error => setEditError(errorText(error)))
             .finally(() => setEditLoading(false))
@@ -135,6 +127,49 @@ export default function Deploy({ navigate, editProjectId = '' }) {
       if (selected) { setForm({ ...INITIAL, ...selected }); setStep(0) }
     } catch { /* Brouillons facultatifs */ }
   }, [])
+  // Resolve the grant for the selected environment, not the previous one.
+  // A project may have been created while saving its DNS guide.
+  const [publicationRights, setPublicationRights] = useState(null)
+  const [rightsAttempt, retryRights] = useState(0)
+  const rightsProjectId = form.backendProjectId || editingProjectId
+  const rightsKey = API_AVAILABLE && rightsProjectId && ['production','staging'].includes(form.environment)
+    ? JSON.stringify([rightsProjectId, form.environment, rightsAttempt]) : ''
+  const currentRights = publicationRights?.key === rightsKey ? publicationRights : null
+  const rightsPending = Boolean(rightsKey && !currentRights)
+  const rightsError = currentRights?.error || ''
+  const rightsReady = !rightsPending && !rightsError
+  const devSecOpsAllowed = !API_AVAILABLE || (rightsReady && canUseDevSecOps(accountSubscription, currentRights?.data ?? null))
+  const publicationMode = permittedPublicationMode(form.pipelineMode, devSecOpsAllowed)
+  useEffect(() => {
+    if (!rightsKey) return
+    let active = true
+    const [projectId, kind] = JSON.parse(rightsKey)
+    async function load() {
+      const response = await projectsApi.environments(projectId)
+      if (!Array.isArray(response?.environments)) throw new Error('Environnements indisponibles.')
+      const env = response.environments.find(item => item.kind === kind.toUpperCase())
+      // A not-yet-created staging environment inherits the account grant.
+      if (!env && kind === 'production') throw new Error('Environnement de production introuvable.')
+      const data = env ? await projectsApi.offers(projectId, env.id) : null
+      if (env && (!data || !Object.hasOwn(data, 'entitlement'))) throw new Error('Droits de publication indisponibles.')
+      if (!active) return
+      setPublicationRights({key:rightsKey, data})
+      const granted = data?.entitlement
+      if (granted?.status === 'ACTIVE' && editingProjectId) {
+        const selected = Number(granted.max_instances) >= 2 ? 'pro' : granted.resource_plan_code === 'starter' ? 'free' : 'essential'
+        setForm(old => ({...old, pricingPlan:selected, resourcePlan:selected === 'free' ? 'free' : 'adapted'}))
+      }
+    }
+    load().catch(() => { if (active) setPublicationRights({key:rightsKey, error:'Impossible de vérifier les droits de publication.'}) })
+    return () => { active = false }
+  }, [rightsKey, editingProjectId])
+  useEffect(() => {
+    if (!API_AVAILABLE || accountLoading || editLoading || !rightsReady || devSecOpsAllowed) return
+    if (form.pipelineMode === 'devsecops') {
+      preparedLaunch.current = null; launchKey.current = null; setServerPreview(null)
+      setForm(old => old.pipelineMode === 'devsecops' ? {...old, pipelineMode:'devops'} : old)
+    }
+  }, [accountLoading, editLoading, rightsReady, devSecOpsAllowed, form.pipelineMode])
   const [analysis, setAnalysis] = useState(null)
   const [analysisStatus, setAnalysisStatus] = useState('idle')
   const [analysisError, setAnalysisError] = useState('')
@@ -265,7 +300,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
     return () => { active = false }
   }, [step > 0, sourceKey, stableSourceKey, form.githubInstallationId, form.githubRepositoryId])
 
-  function next() { if (step === 1 && !environmentReady) { setNotice({type:'error',text:'Choisissez Préproduction ou Production.'}); return } if (step === 1 && API_AVAILABLE && !staticReady) { flashInvalidSource(); setNotice({type:'error',text: analysisError || 'Le dossier source doit exister et contenir un profil compatible.'}); return } if (editingProjectId && step === 0) { setStep(1); return } if (step === 0 && !nameCheckReady) return; if (step === 0 && projectError) { setNotice({type:'error',text:projectError}); return } setNotice(null);setStep(s=>Math.min(2,s+1));window.scrollTo(0,0) }
+  function next() { if (step === 1 && !rightsReady) return; if (step === 1 && !environmentReady) { setNotice({type:'error',text:'Choisissez Préproduction ou Production.'}); return } if (step === 1 && API_AVAILABLE && !staticReady) { flashInvalidSource(); setNotice({type:'error',text: analysisError || 'Le dossier source doit exister et contenir un profil compatible.'}); return } if (editingProjectId && step === 0) { setStep(1); return } if (step === 0 && !nameCheckReady) return; if (step === 0 && projectError) { setNotice({type:'error',text:projectError}); return } setNotice(null);setStep(s=>Math.min(2,s+1));window.scrollTo(0,0) }
   async function addCompanion() {
     if (companionLock.current || busy || !staticReady || !companionKind) return
     companionLock.current = true
@@ -278,7 +313,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
     } finally { companionLock.current = false }
   }
   async function downloadCustomDomainGuide() {
-    if (busy || !API_AVAILABLE || form.domainMode !== 'custom') return
+    if (busy || !rightsReady || !API_AVAILABLE || form.domainMode !== 'custom') return
     let host
     setDomainFieldError(''); setNotice(null)
     try { host = normalizeDnsHostname(form.domain) }
@@ -298,10 +333,10 @@ export default function Deploy({ navigate, editProjectId = '' }) {
   }
   async function save() {
     if (API_AVAILABLE) {
-      if (busy || !nameCheckReady || projectError || analysisStatus !== 'ready') { setNotice({ type: 'error', text: projectError || 'Ouvrez Configuration et attendez la détection réelle du projet avant d’enregistrer.' }); return }
+      if (busy || !rightsReady || !nameCheckReady || projectError || analysisStatus !== 'ready') { setNotice({ type: 'error', text: projectError || 'Ouvrez Configuration et attendez la détection réelle du projet avant d’enregistrer.' }); return }
       setBusy(true); setNotice(null); setDomainFieldError('')
       try {
-        const checked = verifiedDeploymentForm(form, analysis)
+        const checked = verifiedDeploymentForm({...form, pipelineMode:publicationMode}, analysis)
         if (form.frontendEnvTouched && currentProfile !== DOCKERFILE_PROFILE && !BACKEND_PROFILES.includes(currentProfile)) publicEnvForFramework(form.frontendEnv, analysis, currentProfile)
         const saved = await saveRemoteProject({ ...checked, ...remoteIds, previewConsole: PLATFORM_PREPROD }, {
           onPreviewProgress: value => setNotice({type:'info', text:value}),
@@ -322,12 +357,12 @@ export default function Deploy({ navigate, editProjectId = '' }) {
     try { localStorage.setItem(KEY, JSON.stringify(nextItems)); setDrafts(nextItems); setForm(entry); setNotice({type:'success',text:'Projet enregistré dans ce navigateur.'}) }
     catch { setNotice({type:'error',text:'Impossible d’enregistrer ce projet.'}) }
   }
-  const configuration = useMemo(() => ({ version:1, project:{name:form.projectName,environment:form.environment,...(form.wireguardOnly && (form.environment === 'staging' || PLATFORM_PREPROD && form.environment === 'production') ? {wireguard_only:true} : {})},source:{provider:'github',repository_id:form.githubRepositoryId,repository:form.repositorySlug,branch:form.branch,workdir:form.workdir},build,hosting:{offer:form.resourcePlan,pricing_plan:form.pricingPlan,billing_period:form.billingPeriod,resources,high_availability_requested:false,domain_mode:form.domainMode,domain:form.domain},pipeline:{mode:form.pipelineMode,auto_deploy_requested:form.autoDeploy,services:form.services},source_detection:analysis?{framework:analysis.framework,runtime:analysis.runtime,confidence:analysis.confidence}:null }),[form,analysis])
+  const configuration = useMemo(() => ({ version:1, project:{name:form.projectName,environment:form.environment,...(form.wireguardOnly && (form.environment === 'staging' || PLATFORM_PREPROD && form.environment === 'production') ? {wireguard_only:true} : {})},source:{provider:'github',repository_id:form.githubRepositoryId,repository:form.repositorySlug,branch:form.branch,workdir:form.workdir},build,hosting:{offer:form.resourcePlan,pricing_plan:form.pricingPlan,billing_period:form.billingPeriod,resources,high_availability_requested:false,domain_mode:form.domainMode,domain:form.domain},pipeline:{mode:publicationMode,auto_deploy_requested:form.autoDeploy,services:form.services},source_detection:analysis?{framework:analysis.framework,runtime:analysis.runtime,confidence:analysis.confidence}:null }),[form,analysis,publicationMode])
   function exportProject() { if (projectError) { setNotice({type:'error',text:projectError}); return } downloadJson(configuration,`${form.projectName.replace(/[^a-z0-9-_]/gi,'-') || 'autokom'}-config.json`);setNotice({type:'success',text:'Configuration téléchargée.'}) }
   function reset(){setDomainFieldError('');setForm({...INITIAL, ...planToDeployment(getPreferredPlan()), billingPeriod:getBillingPeriod(), ...(API_AVAILABLE ? {pipelineMode:'devops'} : {})});setStep(0);setAnalysis(null);setNotice(null);setRemoteIds(null);setServerPreview(null);setLaunchStage('');launchKey.current=null;preparedLaunch.current=null;setNamePreview(null);retryNameCheck(n=>n+1)}
   async function previewPipeline(sqliteApproved = false) {
     if (API_AVAILABLE) {
-      if (busy || editLoading || editError || !nameCheckReady) return
+      if (busy || !rightsReady || editLoading || editError || !nameCheckReady) return
       // Confirm before creating a configuration or starting a container.
       if (!sqliteApproved && analysisStatus === 'ready' && analysis?.storageGuard?.detected) {
         setSqliteConfirmOpen(true)
@@ -340,7 +375,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
       setBusy(true); setNotice(null); setLaunchStage('Vérification du dossier source…')
       try {
         if (analysisStatus !== 'ready') throw new Error('La détection GitHub n’est pas terminée : réessayez après l’analyse.')
-        const checked = verifiedDeploymentForm(form, analysis)
+        const checked = verifiedDeploymentForm({...form, pipelineMode:publicationMode}, analysis)
         if (form.frontendEnvTouched && currentProfile !== DOCKERFILE_PROFILE && !BACKEND_PROFILES.includes(currentProfile)) publicEnvForFramework(form.frontendEnv, analysis, currentProfile)
         // Si la requête de lancement précédente a perdu sa réponse, réutiliser la
         // même configuration déjà finalisée et la même clé d'idempotence.
@@ -448,10 +483,10 @@ export default function Deploy({ navigate, editProjectId = '' }) {
               <span className="ak-offer-top"><span className="ak-offer-name">{plan.name}</span></span><strong>{plan.tagline}</strong>
             </button>)}
           </div>}
-          <div className="ak-essentials"><label className="field"><span>Type de publication</span><select value={form.pipelineMode} onChange={e=>update({pipelineMode:e.target.value})}><option value="devsecops">Protection renforcée</option><option value="devops">Standard</option></select></label><label className="field"><span>Environnement</span><select value={form.environment} onChange={e=>update({environment:e.target.value, wireguardOnly:false, ...(e.target.value === 'staging' ? {domainMode:'autokom', domain:''} : {})})}><option value="" disabled>Choisir un environnement</option><option value="staging">Préproduction</option><option value="production">Production</option></select></label><label className="field"><span>Domaine</span><select value={form.domainMode} onChange={e=>{ setDomainFieldError(''); update({domainMode:e.target.value}) }}><option value="autokom">Sous-domaine AUTOKOM</option>{!PLATFORM_PREPROD && form.environment !== 'staging' && <option value="custom">Domaine personnalisé</option>}</select></label>{form.domainMode==='custom'&&<label className="field ak-domain-field"><span>Nom de domaine</span><input value={form.domain} onChange={e=>{ if (domainFieldError) setDomainFieldError(''); update({domain:e.target.value}) }} placeholder="app.exemple.com" aria-invalid={Boolean(domainFieldError)} aria-describedby={domainFieldError ? 'ak-domain-error' : undefined}/>{domainFieldError && <small id="ak-domain-error" className="ak-field-error" role="alert">{domainFieldError}</small>}</label>}</div>
+          <div className="ak-essentials"><div><label className="field"><span>Type de publication</span><select value={publicationMode} disabled={busy || !rightsReady} aria-describedby={API_AVAILABLE ? "ak-publication-rights" : undefined} onChange={e=>update({pipelineMode:permittedPublicationMode(e.target.value, devSecOpsAllowed)})}><option value="devops">Standard</option><option value="devsecops" disabled={!devSecOpsAllowed}>Protection renforcée{!devSecOpsAllowed ? ' (Premium)' : ''}</option></select>{API_AVAILABLE && <small id="ak-publication-rights">{rightsPending ? 'Vérification des droits…' : rightsError || (!devSecOpsAllowed ? 'Protection renforcée non incluse dans votre offre actuelle.' : '')}</small>}</label>{rightsError && <button type="button" className="button-quiet" onClick={()=>retryRights(n=>n+1)}>Réessayer</button>}</div><label className="field"><span>Environnement</span><select value={form.environment} onChange={e=>update({environment:e.target.value, wireguardOnly:false, ...(e.target.value === 'staging' ? {domainMode:'autokom', domain:''} : {})})}><option value="" disabled>Choisir un environnement</option><option value="staging">Préproduction</option><option value="production">Production</option></select></label><label className="field"><span>Domaine</span><select value={form.domainMode} onChange={e=>{ setDomainFieldError(''); update({domainMode:e.target.value}) }}><option value="autokom">Sous-domaine AUTOKOM</option>{!PLATFORM_PREPROD && form.environment !== 'staging' && <option value="custom">Domaine personnalisé</option>}</select></label>{form.domainMode==='custom'&&<label className="field ak-domain-field"><span>Nom de domaine</span><input value={form.domain} onChange={e=>{ if (domainFieldError) setDomainFieldError(''); update({domain:e.target.value}) }} placeholder="app.exemple.com" aria-invalid={Boolean(domainFieldError)} aria-describedby={domainFieldError ? 'ak-domain-error' : undefined}/>{domainFieldError && <small id="ak-domain-error" className="ak-field-error" role="alert">{domainFieldError}</small>}</label>}</div>
           {API_AVAILABLE && form.domainMode === 'custom' && <div className="ak-domain-instructions">
             <strong>Configuration de votre domaine</strong><p>Enregistrez le projet pour obtenir les enregistrements A et TXT réels, avec les noms, valeurs et TTL. Aucun déploiement n’est lancé par ce bouton.</p>
-            <button type="button" className="button-outline" disabled={busy || !staticReady || !nameCheckReady || Boolean(projectError) || !form.domain.trim()} onClick={downloadCustomDomainGuide}><Download size={16}/> Enregistrer et télécharger le PDF DNS</button>
+            <button type="button" className="button-outline" disabled={busy || !rightsReady || !staticReady || !nameCheckReady || Boolean(projectError) || !form.domain.trim()} onClick={downloadCustomDomainGuide}><Download size={16}/> Enregistrer et télécharger le PDF DNS</button>
             <p>Après publication et propagation DNS, vérifiez le domaine dans Sites &amp; domaines pour activer HTTPS.</p>
           </div>}
           <details className="ak-advanced-settings"><summary><Settings2 size={17}/> Paramètres avancés <span>facultatif</span></summary><div className="ak-advanced-grid">{(!API_AVAILABLE ? BUILD_FIELDS : []).map(([key,label])=><label className="field" key={key}><span>{label}</span><input value={form.advancedBuild[key]??''} placeholder={analysis?.build?.[key] || 'Détection automatique'} onChange={e=>updateBuild(key,e.target.value)}/></label>)}</div><label className="ak-simple-checkbox"><input type="checkbox" checked={form.autoDeploy} onChange={e=>update({autoDeploy:e.target.checked})}/> Déploiement automatique sur push</label>{!API_AVAILABLE && <ServiceCatalog services={form.services || DEFAULT_SERVICES} capabilities={[]} capabilitiesLoaded={false} onChange={(group, choice)=>update({services:{...(form.services || DEFAULT_SERVICES),[group]:choice}})}/>}</details>
@@ -460,11 +495,11 @@ export default function Deploy({ navigate, editProjectId = '' }) {
           <span><strong>Masquer la préproduction avec WireGuard</strong><small>Le site sera accessible uniquement via le VPN. Téléchargez le fichier client depuis les paramètres après le premier déploiement.</small></span>
           <input type="checkbox" checked={Boolean(form.wireguardOnly)} onChange={e=>update({wireguardOnly:e.target.checked, ...(e.target.checked ? {highAvailability:false} : {})})}/>
         </label>}
-        {step===2 && <><div className="panel-heading"><h2>Votre projet</h2></div><div className="ak-review-list"><div><GitBranch size={17}/><span>Dépôt</span><strong>{form.repositorySlug}</strong></div>{form.domainMode === 'custom' && <div><Info size={17}/><span>Domaine personnalisé</span><strong>{form.domain}</strong></div>}{domainPreview && <div><Info size={17}/><span>{form.environment === 'staging' ? 'Sous-domaine de production' : 'Sous-domaine AUTOKOM'}</span><strong>{domainPreview}</strong></div>}<div><Code2 size={17}/><span>Branche et dossier</span><strong>{form.branch} · {form.workdir}</strong></div><div><Code2 size={17}/><span>Framework</span><strong>{analysis?.framework || (API_AVAILABLE ? 'Analyse nécessaire' : 'Non déterminé')}</strong></div>{currentProfile === DOCKERFILE_PROFILE && <div><Code2 size={17}/><span>Mode de publication</span><strong>Dockerfile du dépôt · port {form.advancedBuild?.appPort ?? 8000}</strong></div>}<div><Layers3 size={17}/><span>Offre</span><strong>{findPricingPlan(inferPricingPlan(form)).name}</strong></div><div><Code2 size={17}/><span>Variables frontend publiques</span><strong>{(form.frontendEnv || []).length} champ(s)</strong></div><div><ShieldCheck size={17}/><span>Publication</span><strong>{form.pipelineMode==='devsecops'?'Protection renforcée':'Standard'}</strong></div></div><ResourceEstimate components={[{profile:currentProfile, analysis}]} highAvailability={false}/>{analysis?.storageGuard?.detected && <div className="ak-sqlite-review-note" role="status"><Info size={18}/><span><strong>SQLite détectée — données non persistantes</strong>Cette application peut perdre les données enregistrées dans le conteneur lors d’un redéploiement. Une confirmation sera demandée avant de continuer.</span></div>}<div className="ak-need-analysis"><Info size={18}/><span>{API_AVAILABLE ? (editingProjectId ? 'Les paramètres seront enregistrés comme une nouvelle version, puis une nouvelle publication sera lancée. La version en ligne reste conservée pendant la vérification.' : 'Votre projet sera préparé et mis en ligne automatiquement. Vous pourrez suivre sa progression dans Mes projets.') : 'Vérifiez votre configuration, puis consultez l’aperçu de votre projet.'}</span></div></>}
+        {step===2 && <><div className="panel-heading"><h2>Votre projet</h2></div><div className="ak-review-list"><div><GitBranch size={17}/><span>Dépôt</span><strong>{form.repositorySlug}</strong></div>{form.domainMode === 'custom' && <div><Info size={17}/><span>Domaine personnalisé</span><strong>{form.domain}</strong></div>}{domainPreview && <div><Info size={17}/><span>{form.environment === 'staging' ? 'Sous-domaine de production' : 'Sous-domaine AUTOKOM'}</span><strong>{domainPreview}</strong></div>}<div><Code2 size={17}/><span>Branche et dossier</span><strong>{form.branch} · {form.workdir}</strong></div><div><Code2 size={17}/><span>Framework</span><strong>{analysis?.framework || (API_AVAILABLE ? 'Analyse nécessaire' : 'Non déterminé')}</strong></div>{currentProfile === DOCKERFILE_PROFILE && <div><Code2 size={17}/><span>Mode de publication</span><strong>Dockerfile du dépôt · port {form.advancedBuild?.appPort ?? 8000}</strong></div>}<div><Layers3 size={17}/><span>Offre</span><strong>{findPricingPlan(inferPricingPlan(form)).name}</strong></div><div><Code2 size={17}/><span>Variables frontend publiques</span><strong>{(form.frontendEnv || []).length} champ(s)</strong></div><div><ShieldCheck size={17}/><span>Publication</span><strong>{publicationMode==='devsecops'?'Protection renforcée':'Standard'}</strong></div></div><ResourceEstimate components={[{profile:currentProfile, analysis}]} highAvailability={false}/>{analysis?.storageGuard?.detected && <div className="ak-sqlite-review-note" role="status"><Info size={18}/><span><strong>SQLite détectée — données non persistantes</strong>Cette application peut perdre les données enregistrées dans le conteneur lors d’un redéploiement. Une confirmation sera demandée avant de continuer.</span></div>}<div className="ak-need-analysis"><Info size={18}/><span>{API_AVAILABLE ? (editingProjectId ? 'Les paramètres seront enregistrés comme une nouvelle version, puis une nouvelle publication sera lancée. La version en ligne reste conservée pendant la vérification.' : 'Votre projet sera préparé et mis en ligne automatiquement. Vous pourrez suivre sa progression dans Mes projets.') : 'Vérifiez votre configuration, puis consultez l’aperçu de votre projet.'}</span></div></>}
         {API_AVAILABLE && busy && launchStage && <div className="ak-deploy-loading" role="status" aria-live="polite"><LoaderCircle className="ak-spin" size={22}/><div><strong>Déploiement en cours</strong><span>{launchStage}</span></div></div>}
         {API_AVAILABLE && ['info','success'].includes(notice?.type) && <div className="ak-deployment-hint" role="status">{notice.text}</div>}
         {API_AVAILABLE && notice?.type === 'error' && <div className="feedback error ak-inline-error" role="alert">{notice.text}</div>}
-        <div className="form-actions ak-form-actions">{!editingProjectId && <button type="button" className="button-quiet" onClick={save} disabled={busy || !nameCheckReady}>{busy ? <LoaderCircle size={17} className="ak-spin"/> : <Save size={17}/>} {busy ? 'En cours…' : 'Enregistrer'}</button>}<div className="actions-right">{step>(editingProjectId ? 1 : 0)&&<button className="button-outline" type="button" onClick={()=>setStep(s=>s-1)}><ArrowLeft size={16}/> Retour</button>}{step<2?<button className="button-primary" type="button" onClick={next} disabled={busy || (API_AVAILABLE && ((step === 0 && (!githubConnected || !nameCheckReady || Boolean(projectError))) || (step === 1 && !staticReady)))}>Continuer <ArrowRight size={16}/></button>:<><button type="button" className="button-outline" onClick={exportProject}><Download size={17}/> Exporter</button><button type="button" className="button-primary" onClick={() => previewPipeline()} disabled={busy || !nameCheckReady || (API_AVAILABLE && (analysisStatus !== 'ready' || !staticReady))}>{busy ? <LoaderCircle size={17} className="ak-spin"/> : (editingProjectId ? <Save size={17}/> : <CloudUpload size={17}/>)} {busy ? 'Enregistrement en cours…' : (editingProjectId ? 'Enregistrer' : 'Déployer')} <ArrowRight size={16}/></button></>}</div></div>
+        <div className="form-actions ak-form-actions">{!editingProjectId && <button type="button" className="button-quiet" onClick={save} disabled={busy || !rightsReady || !nameCheckReady}>{busy ? <LoaderCircle size={17} className="ak-spin"/> : <Save size={17}/>} {busy ? 'En cours…' : 'Enregistrer'}</button>}<div className="actions-right">{step>(editingProjectId ? 1 : 0)&&<button className="button-outline" type="button" onClick={()=>setStep(s=>s-1)}><ArrowLeft size={16}/> Retour</button>}{step<2?<button className="button-primary" type="button" onClick={next} disabled={busy || (API_AVAILABLE && ((step === 0 && (!githubConnected || !nameCheckReady || Boolean(projectError))) || (step === 1 && !staticReady) || (step === 1 && !rightsReady)))}>Continuer <ArrowRight size={16}/></button>:<><button type="button" className="button-outline" onClick={exportProject}><Download size={17}/> Exporter</button><button type="button" className="button-primary" onClick={() => previewPipeline()} disabled={busy || !rightsReady || !nameCheckReady || (API_AVAILABLE && (analysisStatus !== 'ready' || !staticReady))}>{busy ? <LoaderCircle size={17} className="ak-spin"/> : (editingProjectId ? <Save size={17}/> : <CloudUpload size={17}/>)} {busy ? 'Enregistrement en cours…' : (editingProjectId ? 'Enregistrer' : 'Déployer')} <ArrowRight size={16}/></button></>}</div></div>
       </div></section>
     <ActionDialog open={sqliteConfirmOpen} title="SQLite détectée — risque de perte de données"
       description="Votre projet utilise une base SQLite sous forme de fichier local. AUTOKOM autorise sa publication, mais les données stockées uniquement dans le conteneur risquent de disparaître lors de chaque redéploiement ou remplacement."

@@ -10,6 +10,23 @@ export function accountBillingLabel(subscription) {
   if (subscription.receipt) return 'Abonnement de démonstration — aucun débit réel'
   return 'Facturation non confirmée'
 }
+/** A subscription is only a forecast for a new environment. For an existing
+ * environment, the granted mode is authoritative (not its resource tier).
+ * The launch policy explicitly permits DevSecOps even with a DEVOPS grant.
+ */
+export function canUseDevSecOps(subscription, environmentRights = null) {
+  if (subscription?.active === true && subscription.launch_offer) {
+    return subscription.launch_offer.devsecops === true
+  }
+  if (environmentRights !== null) {
+    const grant = environmentRights.entitlement
+    return grant?.status === 'ACTIVE' && grant.mode === 'DEVSECOPS'
+  }
+  return subscription?.active === true && subscription.plan === 'pro'
+}
+export function permittedPublicationMode(mode, allowed) {
+  return mode === 'devsecops' && allowed ? 'devsecops' : 'devops'
+}
 export const billingApi = Object.freeze({
   account: () => api.get('/billing/account/'),
   accountCheckout: (plan, period, key) => {
