@@ -97,6 +97,12 @@ export function availableFrontendProfiles(analysis) {
     : standard === 'next_server' ? ['next_server', 'next_export'] : [standard]
   return analysis?.hasDockerfile ? [DOCKERFILE_PROFILE, ...managed] : managed
 }
+/** The opt-out is only offered when a managed recipe can actually run. */
+export function managedProfileOnDockerToggle(analysis, ignoreDocker, currentProfile) {
+  if (!ignoreDocker) return frontendProfile(analysis)
+  const alternatives = availableFrontendProfiles(analysis).filter(profile => profile !== DOCKERFILE_PROFILE && supportedFrontend(analysis, profile))
+  return alternatives.includes(currentProfile) ? currentProfile : (alternatives[0] || frontendProfile(analysis))
+}
 export function supportedFrontend(analysis, choice) {
   const supported = availableFrontendProfiles(analysis)
   const profile = choice || supported[0]

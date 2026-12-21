@@ -3,6 +3,7 @@
  */
 import { projectsApi } from './projectsApi.js'
 import { deploymentsApi } from './deploymentsApi.js'
+import { normalizeDnsHostname } from './domainGuide.js'
 import { normalizeFrontendEnv, publicEnvForFramework } from './frontendEnv.js'
 import { availableFrontendProfiles, frontendProfile, supportedFrontend, BACKEND_PROFILES, DOCKERFILE_PROFILE } from './sourceAnalysis.js'
 
@@ -176,6 +177,7 @@ export async function saveRemoteProject(form, { onCreated = () => {}, onPreviewP
   const configurationValues = toBackendConfiguration(form)
   const requestedKind = String(form.environment ?? 'production').toUpperCase()
   if (!['PRODUCTION', 'STAGING'].includes(requestedKind)) throw new Error('Choisissez Préproduction ou Production.')
+  const customHost = requestedKind === 'PRODUCTION' && form.domainMode === 'custom' ? normalizeDnsHostname(form.domain) : ''
   let projectId = form.backendProjectId || ''
   let envId = form.backendEnvironmentId || ''
   // Les offres payantes ne sont jamais accordees par le navigateur : Django valide
@@ -189,7 +191,7 @@ export async function saveRemoteProject(form, { onCreated = () => {}, onPreviewP
       installation_id: Number(form.githubInstallationId),
       repository_id: Number(form.githubRepositoryId),
       name: form.projectName.trim(),
-      ...(requestedKind !== 'STAGING' && form.domainMode === 'custom' && form.domain.trim() ? { domain: form.domain.trim() } : {}),
+      ...(customHost ? { domain: customHost } : {}),
     })
     projectId = created?.project?.id
     envId = created?.environment_id
@@ -212,6 +214,13 @@ export async function saveRemoteProject(form, { onCreated = () => {}, onPreviewP
     await projectsApi.setPreviewAccess(projectId, envId, true, { onProgress: onPreviewProgress })
   }
   onCreated({ backendProjectId: projectId, backendEnvironmentId: envId })
+  // Creation reserves the custom host atomically; an existing project or a
+  // retry must also reserve the selected host. Never delete any existing domain.
+  if (customHost) {
+    const current = await projectsApi.domains(projectId, envId)
+    const existing = (current?.domains || []).find(domain => domain.hostname === customHost && (domain.domain_type || domain.type) === 'CUSTOM')
+    if (!existing) await projectsApi.createDomain(projectId, envId, customHost, 'CUSTOM')
+  }
   // L’interface ne doit jamais présenter une offre non accordée comme activée.
   const offers = await projectsApi.offers(projectId, envId)
   // Ne pas confondre selection UI et entitlement. Seul offers.entitlement accorde

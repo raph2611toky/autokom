@@ -219,7 +219,7 @@ export default function LiveSites({ navigate, projectId = null }) {
           return <article className="ak-domain-entry" key={domain.id}>
             <div className="ak-domain-entry-head"><div><strong>{domain.hostname}</strong> {domain.is_primary && <span className="ak-project-state">Principal</span>}<p className="ak-section-subtitle">DNS : {domain.status} · HTTPS : {domain.https ? 'Actif' : 'Activation automatique en cours'}</p>{domain.activation_error_code && <p className="ak-domain-diagnostic">Diagnostic : {domain.activation_error_code}. {domain.activation_error_code === 'AUTOKOM_DOMAIN_OLD_ALIAS_CLEANUP_PENDING' ? 'Retrait de l’ancienne adresse à finaliser depuis la gestion des domaines.' : 'Nouvelle tentative automatique programmée.'}</p>}</div>
               <div className="ak-domain-entry-actions">
-                <button type="button" className="button-outline" disabled={!dnsSetup?.ingress_ipv4} onClick={() => guide(domain)} title="Guide avec l'adresse IP publique actuelle"><Download size={15}/> Guide DNS</button>
+                <button type="button" className="button-outline" disabled={!dnsSetup?.ingress_ipv4} onClick={() => guide(domain)} title="Guide avec l'adresse IP publique actuelle"><Download size={15}/> Guide DNS PDF</button>
                 {url && <a href={url} className="button-outline" target="_blank" rel="noopener noreferrer"><ExternalLink size={15}/> Ouvrir</a>}
               </div>
             </div>
@@ -299,7 +299,7 @@ export default function LiveSites({ navigate, projectId = null }) {
           </div>
           <div className="ak-domain-form-actions">
             <button type="submit" className="button-primary" disabled={busy || !hostname.trim()}>{busy ? <LoaderCircle size={15} className="ak-spin"/> : <Plus size={15}/>} Ajouter le domaine</button>
-            <button type="button" className="button-outline" disabled={!dnsSetup?.ingress_ipv4 || !hostname.trim()} onClick={() => {try {const host=createDomainType === 'SUBDOMAIN' ? managedDomainHost(hostname) : hostname.trim().toLowerCase();guide({hostname:host,domain_type:createDomainType})}catch(err){setError(errorText(err))}}}><Download size={15}/> Télécharger le guide DNS</button>
+            <button type="button" className="button-outline" disabled={!dnsSetup?.ingress_ipv4 || !hostname.trim()} onClick={() => {try {const host=createDomainType === 'SUBDOMAIN' ? managedDomainHost(hostname) : hostname.trim().toLowerCase();guide({hostname:host,domain_type:createDomainType})}catch(err){setError(errorText(err))}}}><Download size={15}/> Télécharger le guide DNS (PDF)</button>
           </div>
         </form>
       </section>

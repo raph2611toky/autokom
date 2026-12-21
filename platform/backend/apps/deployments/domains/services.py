@@ -33,6 +33,10 @@ def claim_domain(user,project_id,environment_id,hostname,domain_type):
         raise ValidationError({'domain_type':'SUBDOMAIN ou CUSTOM attendu.'})
     if (domain_type==Domain.Type.SUBDOMAIN)!=_managed(host):
         raise ValidationError({'hostname':'Domaine géré AUTOKOM ou externe incohérent.'})
+    if domain_type == Domain.Type.CUSTOM:
+        reserved = (settings.AUTOKOM_BASE_DOMAIN, settings.AUTOKOM_MANAGED_DOMAIN_SUFFIX)
+        if any(suffix and (host == suffix or host.endswith('.' + suffix)) for suffix in reserved):
+            raise ValidationError({'hostname': 'Choisir le sous-domaine automatique, pas un domaine AUTOKOM personnalisé.'})
     if domain_type == Domain.Type.SUBDOMAIN:
         suffix = settings.AUTOKOM_MANAGED_DOMAIN_SUFFIX.lower().strip('.')
         if host.count('.') != suffix.count('.') + 1:
