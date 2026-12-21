@@ -81,7 +81,8 @@ DATA = {
  'variables_create': obj({'variable': VARIABLE}),
  'variable_update': obj({'variable': VARIABLE}),
  'variable_delete': N,
- 'domains_list': obj({'domains': arr(DOMAIN)}),
+ 'domains_list': obj({'domains': arr(DOMAIN), 'dns_setup': obj(
+     {'ingress_ipv4': S, 'managed_suffix': S, 'dns_zone': S, 'ready': B}, required=['ready'], nullable=True)}),
  'domains_create': obj({'domain': DOMAIN}),
  'domain_reassign': obj({'domain': DOMAIN}),
  'config_list': obj({'configurations': arr(CONFIG)}),

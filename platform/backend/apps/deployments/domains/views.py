@@ -5,9 +5,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from apps.accounts.user.permissions import IsClientUser
 from apps.projects.common import get_environment
 from apps.deployments.domains.models import Domain
-from apps.deployments.runs.autokom_socket import request_control, AutokomControlUnavailable
 from apps.deployments.domains.serializers import DomainCreateSerializer
-from apps.deployments.domains.services import claim_domain,domain_summary,verify_and_activate,choose_primary_domain,deactivate_domain,remove_domain,rename_pending_managed_domain,check_managed_domain_availability
+from apps.deployments.domains.services import claim_domain,domain_summary,public_dns_setup,verify_and_activate,choose_primary_domain,deactivate_domain,remove_domain,rename_pending_managed_domain,check_managed_domain_availability
 from apps.deployments.domains.swagger.domain_list import schema as list_schema
 from apps.deployments.domains.swagger.domain_create import schema as create_schema
 from apps.deployments.domains.swagger.domain_verify import schema as verify_schema
@@ -26,17 +25,7 @@ class DomainListAPIView(APIView):
         try:
             _,env=get_environment(request.user,project_id,environment_id)
             results=[domain_summary(d,include_challenge=True) for d in Domain.objects.filter(environment=env).order_by('created_at')[:100]]
-            # DNS records are public, credentials never cross the Unix broker socket.
-            # Missing runtime setup must not prevent a user viewing existing domains.
-            setup = None
-            try:
-                config = request_control('domain.config.check', {}, timeout=10)
-                setup = {key:config[key] for key in ('ingress_ipv4','managed_suffix','dns_zone')
-                         if isinstance(config.get(key),str) and config[key]}
-                setup['ready'] = config.get('ready') is True
-            except AutokomControlUnavailable:
-                pass
-            return api_success({'domains':results,'dns_setup':setup},'Domaines liés à cet environnement.')
+            return api_success({'domains':results,'dns_setup':public_dns_setup()},'Domaines liés à cet environnement.')
         except Exception as exc:
             return handle_error(exc,'domain_list')
 

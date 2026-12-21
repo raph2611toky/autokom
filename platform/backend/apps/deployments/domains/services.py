@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError, PermissionDenied
 from apps.projects.common import get_environment, validate_hostname
 from apps.deployments.domains.models import Domain
-from apps.deployments.runs.autokom_socket import request_control
+from apps.deployments.runs.autokom_socket import request_control, AutokomControlUnavailable
 
 
 def _challenge(domain):
@@ -73,6 +73,21 @@ def claim_domain(user,project_id,environment_id,hostname,domain_type):
         domain.verification_token_hash=hashlib.sha256(_challenge(domain).encode()).hexdigest()
         domain.save(update_fields=['verification_token_hash'])
     return domain
+
+
+def public_dns_setup():
+    """Public ingress settings only; no lookup of the customer's hostname."""
+    try:
+        config = request_control('domain.config.check', {}, timeout=10)
+    except AutokomControlUnavailable:
+        # Listing existing reservations must still work during a broker outage.
+        return None
+    if not isinstance(config, dict):
+        return None
+    setup = {key: config[key] for key in ('ingress_ipv4', 'managed_suffix', 'dns_zone')
+             if isinstance(config.get(key), str) and config[key]}
+    setup['ready'] = config.get('ready') is True
+    return setup
 
 
 def domain_summary(domain,*,include_challenge=False):

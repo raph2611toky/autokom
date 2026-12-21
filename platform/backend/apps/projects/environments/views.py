@@ -10,7 +10,7 @@ from apps.projects.environments.serializers import (EnvironmentSerializer, Envir
     DomainSerializer, DomainCreateSerializer, DomainReassignSerializer)
 from apps.projects.environments.services import create_environment, get_variable_or_404, validate_variable
 from apps.projects.project.services import reserve_domain
-from apps.deployments.domains.services import claim_domain, domain_summary
+from apps.deployments.domains.services import claim_domain, domain_summary, public_dns_setup
 from apps.deployments.domains.models import Domain
 from apps.projects.common import validate_hostname
 from helpers.responses import api_success
@@ -162,7 +162,8 @@ class EnvironmentDomainsAPIView(APIView):
     def get(self, request, project_id, environment_id):
         try:
             _, env = get_environment(request.user, project_id, environment_id)
-            return api_success({'domains': [domain_summary(d, include_challenge=True) for d in env.domains.order_by('hostname')]}, 'Domaines de l’environnement.')
+            return api_success({'domains': [domain_summary(d, include_challenge=True) for d in env.domains.order_by('hostname')],
+                                'dns_setup': public_dns_setup()}, 'Domaines de l’environnement.')
         except Exception as exc:
             return handle_error(exc, 'domain_list')
 
