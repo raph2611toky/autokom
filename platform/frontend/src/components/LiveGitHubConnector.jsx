@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, ExternalLink, Folder, LoaderCircle, LockKeyhole, Search, Unplug, Code2 } from 'lucide-react'
 import GitHubMark from './GitHubMark.jsx'
 import ActionDialog from './ActionDialog.jsx'
-import { detectSource, recommendFrontendCommands } from '../services/sourceAnalysis.js'
+import { detectSource, recommendFrontendCommands, folderDeploymentHint } from '../services/sourceAnalysis.js'
 import { GITHUB_AVAILABLE } from '../config/runtime.js'
 import { projectsApi, gitApi } from '../services/projectsApi.js'
 import { errorText } from '../services/projectWorkflow.js'
@@ -117,7 +117,8 @@ export default function LiveGitHubConnector({ form, update, onNotice, onConnecti
       if (active) {
         setDirectories(data?.directories || [])
         const detected = detectSource(data?.files || [], data?.package || null, data?.python_frameworks)
-        setBrowseAnalysis(detected.available ? { ...recommendFrontendCommands(detected, data?.files || []), storageWarning: data?.storage_guard?.detected ? data.storage_guard.message : '' } : null)
+        const recommendation = recommendFrontendCommands(detected, data?.files || [])
+        setBrowseAnalysis(detected.available ? { ...folderDeploymentHint(recommendation, browsePath), storageWarning: data?.storage_guard?.detected ? data.storage_guard.message : '' } : null)
       }
     }).catch(err => { if (active) { setDirectories([]); setError(errorText(err)) } })
       .finally(() => { if (active) setFoldersLoading(false) })
@@ -265,7 +266,7 @@ export default function LiveGitHubConnector({ form, update, onNotice, onConnecti
             {foldersLoading ? <div className="ak-gh-loading" role="status"><LoaderCircle className="ak-spin" size={17}/> Chargement du dossier GitHub…</div> : directories.map(item => <button key={item.path} type="button" onClick={() => setBrowsePath(item.path)}><Folder size={17}/>{item.name}<ChevronRight size={15}/></button>)}
             {!foldersLoading && !directories.length && <small>Aucun sous-dossier à ce niveau.</small>}
           </div>
-          {browseAnalysis && <div className="ak-gh-folder-detection" role="status"><Code2 size={17}/><div><strong>{browseAnalysis.framework} détecté dans {browsePath || 'la racine'}</strong><small>{browseAnalysis.supported ? 'Compatible avec la recette automatique' : 'Framework reconnu · vérifier les conditions de publication'}</small></div></div>}
+          {browseAnalysis && <div className="ak-gh-folder-detection" role="status"><Code2 size={17}/><div><strong>{browseAnalysis.title}</strong><small>{browseAnalysis.detail}</small></div></div>}
           {browseAnalysis?.storageWarning && <small className="ak-storage-note">SQLite détectée : vous pourrez confirmer le risque au récapitulatif.</small>}
           <button type="button" className="button-outline ak-gh-use-folder" disabled={foldersLoading} onClick={() => { update({ workdir: browsePath || './' }); onNotice?.({ type: 'success', text: `Dossier source : ${browsePath || 'racine'}` }) }}><Check size={15}/> Choisir {browsePath || 'la racine'}</button>
         </div>

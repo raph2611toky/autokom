@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { detectSource, availableFrontendProfiles, frontendProfile, supportedFrontend, recommendFrontendCommands } from '../src/services/sourceAnalysis.js'
+import { detectSource, availableFrontendProfiles, frontendProfile, supportedFrontend, recommendFrontendCommands, folderDeploymentHint } from '../src/services/sourceAnalysis.js'
 import { toBackendConfiguration, verifiedDeploymentForm, remoteProjectToForm } from '../src/services/projectWorkflow.js'
 import { stackProfileChoices } from '../src/services/stackProfileSelection.js'
 import { accountBillingLabel } from '../src/services/billingApi.js'
@@ -51,4 +51,23 @@ test('billing follows API, not compatibility plan pro or a simulated charge',()=
   const css=readFileSync(new URL('../src/styles/subscription.css',import.meta.url),'utf8')
   assert.match(css,/background:var\(--ak-surface\)/)
   assert.doesNotMatch(css,/var\(--(?:surface|text-muted|text),/)
+})
+
+test('folder browser announces the Dockerfile priority without hiding the framework',()=>{
+  assert.deepEqual(folderDeploymentHint(recommendFrontendCommands(atelier)),{
+    title:'Dockerfile détecté dans la racine',
+    detail:'Dockerfile du dépôt · Choix par défaut · HTML / CSS / JavaScript',
+  })
+  const onlyDocker=detectSource(files('Dockerfile'))
+  assert.equal(folderDeploymentHint(recommendFrontendCommands(onlyDocker),'web').title,'Dockerfile détecté dans web')
+  const html=detectSource(files('index.html'))
+  assert.deepEqual(folderDeploymentHint(recommendFrontendCommands(html)),{
+    title:'HTML / CSS / JavaScript détecté dans la racine',detail:'Compatible avec la recette automatique',
+  })
+  const connector=readFileSync(new URL('../src/components/LiveGitHubConnector.jsx',import.meta.url),'utf8')
+  assert.match(connector,/folderDeploymentHint\(recommendation, browsePath\)/)
+  assert.match(connector,/\{browseAnalysis\.title\}/)
+  assert.match(connector,/\{browseAnalysis\.detail\}/)
+  const deploy=readFileSync(new URL('../src/pages/Deploy.jsx',import.meta.url),'utf8')
+  assert.match(deploy,/currentProfile === DOCKERFILE_PROFILE && <div><Code2 size=\{17\}\/><span>Mode de publication<\/span>/)
 })

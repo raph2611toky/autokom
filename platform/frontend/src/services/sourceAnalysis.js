@@ -145,3 +145,15 @@ export function recommendFrontendCommands(analysis, files = [], preferred = '') 
     supported: valid && supportedFrontend(analysis, profile),
     description: valid ? description : 'Recette non compatible avec cette source ; sélectionner un profil adapté.' }
 }
+
+/** The folder browser describes the deployment recipe, not only the framework. */
+export function folderDeploymentHint(recommendation, path = '') {
+  const location = path || 'la racine'
+  if (recommendation.profile === DOCKERFILE_PROFILE) {
+    const framework = recommendation.framework === 'Docker' ? '' : ` · ${recommendation.framework}`
+    return { title: `Dockerfile détecté dans ${location}`,
+      detail: `Dockerfile du dépôt · ${recommendation.supported ? 'Choix par défaut' : 'À vérifier'}${framework}` }
+  }
+  return { title: `${recommendation.framework} détecté dans ${location}`,
+    detail: recommendation.supported ? 'Compatible avec la recette automatique' : 'Framework reconnu · vérifier les conditions de publication' }
+}
