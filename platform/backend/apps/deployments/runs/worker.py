@@ -435,6 +435,7 @@ def _release_docker_and_proxy(run, *, stack=None, stack_role=None, restore=None)
         'memory_mb':int(resource['memory_mb']),'storage_mb':int(resource['storage_mb']),
         'internal_port':int(cfg['port']),'healthcheck':cfg['healthcheck'],
         'replicas':1,'variables':manifest['variables'],
+        **({'dockerfile_port': True} if cfg.get('method') == 'DOCKERFILE' else {}),
         # Only server-side processes need direct external access. Static sites
         # keep their isolated bridge; browsers access public HTTPS themselves.
         'external_network_requested': bool(cfg.get('profile') == 'next_server' or

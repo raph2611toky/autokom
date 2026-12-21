@@ -15,6 +15,8 @@ export const SERVER_PROFILES = Object.freeze({
 export const BACKEND_PROFILES = Object.freeze(Object.values(SERVER_PROFILES))
 
 export function detectSource(files, packageJson = null, pythonFrameworks = null) {
+  const dockerfile = (files || []).find(f => f.type === 'file' && f.name === 'Dockerfile')?.name ||
+    (files || []).find(f => f.type === 'file' && String(f.name).toLowerCase() === 'dockerfile')?.name || ''
   const names = new Set((files || []).filter(f => f.type === 'file').map(f => String(f.name).toLowerCase()))
   const directories = new Set((files || []).filter(f => f.type === 'dir').map(f => String(f.name).toLowerCase()))
   const scripts = packageJson?.scripts || {}
@@ -51,10 +53,13 @@ export function detectSource(files, packageJson = null, pythonFrameworks = null)
     runtime = 'Statique'; framework = 'HTML / CSS / JavaScript'; applicationType = 'static'; build = { outputDir: './' }; confidence = 'high'
   } else if (has('go.mod')) {
     runtime = 'Go'; framework = 'Non pris en charge'; confidence = 'low'
-  } else if (has('dockerfile')) {
-    runtime = 'Docker'; framework = 'Non pris en charge'; confidence = 'low'
+  } else if (dockerfile) {
+    runtime = 'Docker'; framework = 'Docker'; confidence = 'high'; applicationType = 'service'
   } else { confidence = 'low' }
-  if (has('dockerfile')) build.dockerfile = 'Dockerfile'
+  if (dockerfile) {
+    build.dockerfile = dockerfile; confidence = 'high'
+    if (framework === 'Non pris en charge' || framework === 'Non déterminé') { framework = 'Docker'; applicationType = 'service' }
+  }
   if (has('package.json') && scripts.build) {
     build.buildCommand = 'npm run build'
     if (framework === 'React' && !Boolean(has('vite.config.js') || has('vite.config.ts') || deps.vite)) build.outputDir = 'build'
@@ -63,14 +68,20 @@ export function detectSource(files, packageJson = null, pythonFrameworks = null)
   }
   const isVite = Boolean(has('package.json') && (has('vite.config.js') || has('vite.config.ts') || deps.vite))
   const warnings = confidence === 'low' ? ['Structure non reconnue : seuls les profils approuvés sont acceptés.'] : []
-  return { framework, runtime, applicationType, hasNpmLockfile: has('package-lock.json'), hasDockerfile: has('dockerfile'),
+  return { framework, runtime, applicationType, hasNpmLockfile: has('package-lock.json'), hasDockerfile: Boolean(dockerfile),
     hasRequirements: has('requirements.txt'), hasComposerLock: has('composer.lock'), isVite, confidence, build, resources,
     productionDependencyCount: Object.keys(packageJson?.dependencies || {}).length,
     available: confidence !== 'low', explanation: 'Détection indicative. Le runner vérifie les fichiers, dépendances et points d’entrée.', warnings, applications: [] }
 }
 
 /** Profile names are allowlisted all the way to BuildKit. */
+export const DOCKERFILE_PROFILE = 'dockerfile'
+
 export function frontendProfile(analysis) {
+  return analysis?.hasDockerfile ? DOCKERFILE_PROFILE : managedFrontendProfile(analysis)
+}
+
+export function managedFrontendProfile(analysis) {
   if (!analysis) return ''
   if (SERVER_PROFILES[analysis.framework]) return SERVER_PROFILES[analysis.framework]
   if (analysis.framework === 'HTML / CSS / JavaScript') return 'html'
@@ -80,15 +91,17 @@ export function frontendProfile(analysis) {
   return ''
 }
 export function availableFrontendProfiles(analysis) {
-  const standard = frontendProfile(analysis)
-  if (!standard) return []
-  if (['python_fastapi', 'python_flask', 'python_wsgi'].includes(standard)) return [standard, ...['python_fastapi', 'python_flask', 'python_wsgi'].filter(p => p !== standard)]
-  return standard === 'next_server' ? ['next_server', 'next_export'] : [standard]
+  const standard = managedFrontendProfile(analysis)
+  const managed = !standard ? [] : ['python_fastapi', 'python_flask', 'python_wsgi'].includes(standard)
+    ? [standard, ...['python_fastapi', 'python_flask', 'python_wsgi'].filter(p => p !== standard)]
+    : standard === 'next_server' ? ['next_server', 'next_export'] : [standard]
+  return analysis?.hasDockerfile ? [DOCKERFILE_PROFILE, ...managed] : managed
 }
 export function supportedFrontend(analysis, choice) {
   const supported = availableFrontendProfiles(analysis)
   const profile = choice || supported[0]
   if (!supported.includes(profile) || analysis?.confidence === 'low') return false
+  if (profile === DOCKERFILE_PROFILE) return Boolean(analysis?.hasDockerfile)
   if (profile === 'html' || profile === 'php_plain') return true
   if (profile.startsWith('python_')) return Boolean(analysis?.hasRequirements)
   if (profile.startsWith('php_')) return Boolean(analysis?.hasComposerLock)
@@ -101,6 +114,10 @@ export function recommendFrontendCommands(analysis, files = [], preferred = '') 
   const baseProfile = frontendProfile(analysis)
   const profile = preferred || baseProfile
   const valid = availableFrontendProfiles(analysis).includes(profile)
+  if (profile === DOCKERFILE_PROFILE) return { profile, framework: analysis.framework,
+    install: 'Définie dans le Dockerfile', build: 'BuildKit', output: 'Image Docker', start: 'CMD / ENTRYPOINT',
+    supported: valid && supportedFrontend(analysis, profile),
+    description: 'Dockerfile détecté : AutoKom construit et exécute cette image. Le port HTTP interne est transmis via PORT.' }
   if (BACKEND_PROFILES.includes(profile)) {
     const starts = {
       python_fastapi: 'uvicorn main:app --host 0.0.0.0 --port 8080',

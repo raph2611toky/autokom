@@ -26,9 +26,9 @@ test('Java Spring Boot Maven/Gradle and PHP variants detected', () => {
   assert.equal(frontendProfile(detect(['artisan','composer.json','composer.lock'])),'php_laravel')
   assert.equal(frontendProfile(detect(['index.php'])),'php_plain')
 })
-test('Unrecognized Go and Docker projects are not accepted', () => {
+test('Unrecognized Go is rejected and Dockerfile projects are accepted', () => {
   assert.equal(supportedFrontend(detect(['go.mod'])),false)
-  assert.equal(supportedFrontend(detect(['Dockerfile'])),false)
+  assert.equal(supportedFrontend(detect(['Dockerfile'])),true)
 })
 test('Backend config uses fixed AUTO recipe, correct runtime and no client shell', () => {
   const analysis = detect(['requirements.txt','manage.py'])

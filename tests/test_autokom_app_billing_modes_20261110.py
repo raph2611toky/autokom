@@ -109,6 +109,14 @@ class BillingModes(unittest.TestCase):
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
             manager.main(['--mode-prod', '--mode-test'])
 
+    def test_app_status_and_billing_status_are_distinct(self):
+        with patch.object(manager, 'status', return_value=12) as app_status, \
+             patch.object(mode, 'status', return_value=13) as billing_status:
+            self.assertEqual(manager.main(['status']), 12)
+            self.assertEqual(manager.main(['--mode-status']), 13)
+            app_status.assert_called_once()
+            billing_status.assert_called_once_with()
+
     def test_cli_dispatch_activates_global_passphrase_for_mutation(self):
         # Actual authorization must happen before calling the app manager.
         import autokom_security

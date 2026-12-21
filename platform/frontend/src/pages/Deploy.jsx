@@ -14,7 +14,7 @@ import { stackApi } from '../services/stackApi.js'
 import { gitApi, projectsApi } from '../services/projectsApi.js'
 import { billingApi } from '../services/billingApi.js'
 import { errorText, saveRemoteProject, prepareRemoteDeployment, getRemoteProjectDetail, remoteProjectToForm, verifiedDeploymentForm } from '../services/projectWorkflow.js'
-import { detectSource, recommendFrontendCommands, frontendProfile, availableFrontendProfiles, supportedFrontend, BACKEND_PROFILES } from '../services/sourceAnalysis.js'
+import { detectSource, recommendFrontendCommands, frontendProfile, availableFrontendProfiles, supportedFrontend, BACKEND_PROFILES, DOCKERFILE_PROFILE } from '../services/sourceAnalysis.js'
 import { publicEnvForFramework } from '../services/frontendEnv.js'
 import { companionSuggestion } from '../services/serviceComposition.js'
 import { FREE_PRESET, validateProjectSelection } from '../config/deploymentProfiles.js'
@@ -149,7 +149,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
   const update = data => { setServerPreview(null); preparedLaunch.current = null; launchKey.current = null; setForm(old => {
     const safeData = editingProjectId ? Object.fromEntries(Object.entries(data).filter(([key]) => !['repository', 'repositorySlug', 'githubRepositoryId', 'githubInstallationId', 'backendProjectId', 'organizationId'].includes(key))) : data
     const sourceChanged = ['repositorySlug', 'branch', 'workdir'].some(key => safeData[key] !== undefined && safeData[key] !== old[key])
-    return { ...old, ...safeData, ...(sourceChanged ? { advancedBuild: { ...old.advancedBuild, profile:'', buildCommand:'', outputDir:'' } } : {}) }
+    return { ...old, ...safeData, ...(sourceChanged ? { advancedBuild: { ...old.advancedBuild, profile:'', buildCommand:'', outputDir:'', appPort:undefined, dockerfile:undefined } } : {}) }
   }) }
   const choosePlan = id => { if (!API_AVAILABLE) { rememberPlan(id, undefined, form.billingPeriod); update(planToDeployment(id)) } }
   const updateBuild = (key,val) => { setServerPreview(null); preparedLaunch.current = null; launchKey.current = null; setForm(old => ({...old,advancedBuild:{...old.advancedBuild,[key]:val}})) }
@@ -237,9 +237,9 @@ export default function Deploy({ navigate, editProjectId = '' }) {
         const detected = { ...detectSource(result.files || [], result.package || null, result.python_frameworks), storageGuard: result.storage_guard || null }
         setAnalysis(detected); setAnalysisStatus('ready')
         setForm(current => current.detectedKind === detected.applicationType && current.detectedFramework === detected.framework && current.detectedVite === detected.isVite && current.hasNpmLockfile === Boolean((result.files || []).some(f => f.name === 'package-lock.json')) &&
-          current.hasDockerfile === Boolean((result.files || []).some(f => f.name.toLowerCase() === 'dockerfile')) ? current :
+          current.hasDockerfile === detected.hasDockerfile ? current :
           { ...current, detectedKind: detected.applicationType, detectedFramework: detected.framework, detectedVite: detected.isVite, hasNpmLockfile: Boolean((result.files || []).some(f => f.name === 'package-lock.json')),
-            hasDockerfile: Boolean((result.files || []).some(f => f.name.toLowerCase() === 'dockerfile')) })
+            hasDockerfile: detected.hasDockerfile })
       })
       .catch(error => { if (active) { setAnalysis(null); setAnalysisStatus('error'); setAnalysisError(errorText(error)); flashInvalidSource() } })
     return () => { active = false }
@@ -263,7 +263,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
       setBusy(true); setNotice(null)
       try {
         const checked = verifiedDeploymentForm(form, analysis)
-        if (form.frontendEnvTouched && !BACKEND_PROFILES.includes(currentProfile)) publicEnvForFramework(form.frontendEnv, analysis, currentProfile)
+        if (form.frontendEnvTouched && currentProfile !== DOCKERFILE_PROFILE && !BACKEND_PROFILES.includes(currentProfile)) publicEnvForFramework(form.frontendEnv, analysis, currentProfile)
         const saved = await saveRemoteProject({ ...checked, ...remoteIds, previewConsole: PLATFORM_PREPROD }, {
           onPreviewProgress: value => setNotice({type:'info', text:value}),
           onCreated: ids => { setRemoteIds(current => ({ ...current, ...ids })); setForm(current => ({ ...current, ...ids })) },
@@ -302,7 +302,7 @@ export default function Deploy({ navigate, editProjectId = '' }) {
       try {
         if (analysisStatus !== 'ready') throw new Error('La détection GitHub n’est pas terminée : réessayez après l’analyse.')
         const checked = verifiedDeploymentForm(form, analysis)
-        if (form.frontendEnvTouched && !BACKEND_PROFILES.includes(currentProfile)) publicEnvForFramework(form.frontendEnv, analysis, currentProfile)
+        if (form.frontendEnvTouched && currentProfile !== DOCKERFILE_PROFILE && !BACKEND_PROFILES.includes(currentProfile)) publicEnvForFramework(form.frontendEnv, analysis, currentProfile)
         // Si la requête de lancement précédente a perdu sa réponse, réutiliser la
         // même configuration déjà finalisée et la même clé d'idempotence.
         let ids = preparedLaunch.current
@@ -382,17 +382,18 @@ export default function Deploy({ navigate, editProjectId = '' }) {
             <div><strong>Un autre service dans ce dépôt ?</strong><p>Votre source {companionKind === 'backend' ? 'frontend' : 'backend'} est reconnue. Vous pouvez ajouter un {companionKind} avec sa propre branche et son dossier, sans deuxième offre d’hébergement. Cette étape est facultative.</p></div>
             <button type="button" className="button-outline" disabled={busy} onClick={addCompanion}>{busy ? <LoaderCircle className="ak-spin" size={16}/> : <Plus size={16}/>} Ajouter un {companionKind}</button>
           </section>}
-          {API_AVAILABLE && analysis?.applicationType === 'static' && analysis?.isVite && !analysis?.hasNpmLockfile && <p className="feedback error" role="alert">Ajoutez package-lock.json à votre dossier source pour activer la compilation reproductible gratuite.</p>}
+          {API_AVAILABLE && currentProfile !== DOCKERFILE_PROFILE && analysis?.applicationType === 'static' && analysis?.isVite && !analysis?.hasNpmLockfile && <p className="feedback error" role="alert">Ajoutez package-lock.json à votre dossier source pour activer la compilation reproductible gratuite.</p>}
           {suggested && <div className="ak-framework-advice" role="region" aria-label="Commandes de déploiement suggérées">
             <div className="ak-framework-advice-title"><Code2 size={18}/><strong>Détection & déploiement</strong><span className={suggested.supported ? 'ak-framework-ready' : 'ak-framework-preview'}>{suggested.supported ? 'Recette compatible' : 'À configurer'}</span></div>
             <p>{suggested.description}</p>
-            {availableFrontendProfiles(analysis).length > 1 && <label className="field ak-profile-select"><span>Mode de publication</span><select value={currentProfile} onChange={e => updateBuild('profile', e.target.value)}>{availableFrontendProfiles(analysis).map(profile => <option key={profile} value={profile}>{({next_server:'Next.js serveur (SSR)',next_export:'Next.js statique (export)',python_fastapi:'FastAPI (ASGI)',python_flask:'Flask (WSGI)',python_wsgi:'Python WSGI'})[profile] || profile}</option>)}</select></label>}
+            {availableFrontendProfiles(analysis).length > 1 && <label className="field ak-profile-select"><span>Mode de publication</span><select value={currentProfile} onChange={e => updateBuild('profile', e.target.value)}>{availableFrontendProfiles(analysis).map(profile => <option key={profile} value={profile}>{({dockerfile:'Dockerfile du dépôt',html:'HTML statique (AutoKom)',vite:'Vite (AutoKom)',npm_static:'Frontend compilé (AutoKom)',next_server:'Next.js serveur (SSR)',next_export:'Next.js statique (export)',python_fastapi:'FastAPI (ASGI)',python_flask:'Flask (WSGI)',python_wsgi:'Python WSGI'})[profile] || profile}</option>)}</select></label>}
             <div className="ak-command-grid"><div><small>Installation</small><code>{suggested.install}</code></div><div><small>Démarrage</small><code>{suggested.start}</code></div></div>
-            {currentProfile !== 'html' && !BACKEND_PROFILES.includes(currentProfile) && <div className="ak-command-edit"><label className="field"><span>Script de compilation</span><input aria-label="Commande de compilation" value={form.advancedBuild?.buildCommand || suggested.build} placeholder="npm run build" onChange={e => updateBuild('buildCommand', e.target.value)}/></label><label className="field"><span>Répertoire de sortie</span><input aria-label="Dossier de sortie" value={currentProfile === 'npm_static' ? (form.advancedBuild?.outputDir || suggested.output) : suggested.output} disabled={currentProfile !== 'npm_static'} onChange={e => updateBuild('outputDir', e.target.value)}/></label></div>}
-            <small>{BACKEND_PROFILES.includes(currentProfile) ? 'Recette serveur autorisée : dépendances et point d’entrée vérifiés pendant le build.' : 'Commandes limitées aux scripts npm du dépôt. Les installations et l’exécution restent isolées par AUTOKOM.'}</small>
+            {currentProfile !== DOCKERFILE_PROFILE && currentProfile !== 'html' && !BACKEND_PROFILES.includes(currentProfile) && <div className="ak-command-edit"><label className="field"><span>Script de compilation</span><input aria-label="Commande de compilation" value={form.advancedBuild?.buildCommand || suggested.build} placeholder="npm run build" onChange={e => updateBuild('buildCommand', e.target.value)}/></label><label className="field"><span>Répertoire de sortie</span><input aria-label="Dossier de sortie" value={currentProfile === 'npm_static' ? (form.advancedBuild?.outputDir || suggested.output) : suggested.output} disabled={currentProfile !== 'npm_static'} onChange={e => updateBuild('outputDir', e.target.value)}/></label></div>}
+            {currentProfile === DOCKERFILE_PROFILE && <label className="field"><span>Port HTTP interne</span><input type="number" min="1" max="65535" value={form.advancedBuild?.appPort ?? 8000} onChange={e => updateBuild('appPort', e.target.value)}/></label>}
+            <small>{currentProfile === DOCKERFILE_PROFILE ? 'Les commandes du Dockerfile sont utilisées sans modification. Le conteneur reste isolé.' : BACKEND_PROFILES.includes(currentProfile) ? 'Recette serveur autorisée : dépendances et point d’entrée vérifiés pendant le build.' : 'Commandes limitées aux scripts npm du dépôt. Les installations et l’exécution restent isolées par AUTOKOM.'}</small>
           </div>}
-          {currentProfile === 'next_server' && <label className="field ak-healthcheck-edit"><span>URL de santé (interne)</span><input aria-label="Chemin du healthcheck" value={form.advancedBuild?.healthcheckPath || '/'} placeholder="/" onChange={e => updateBuild('healthcheckPath', e.target.value)}/></label>}
-          {!BACKEND_PROFILES.includes(currentProfile) ? <FrontendEnvEditor rows={form.frontendEnv || []} analysis={analysis} onChange={rows => update({frontendEnv: rows, frontendEnvTouched: true})}/> : <p className="ak-backend-env-notice">Les variables privées d’un service backend ne sont pas injectées via l’éditeur de variables frontend publiques.</p>}
+          {(currentProfile === 'next_server' || currentProfile === DOCKERFILE_PROFILE) && <label className="field ak-healthcheck-edit"><span>URL de santé (interne)</span><input aria-label="Chemin du healthcheck" value={form.advancedBuild?.healthcheckPath || '/'} placeholder="/" onChange={e => updateBuild('healthcheckPath', e.target.value)}/></label>}
+          {currentProfile === DOCKERFILE_PROFILE ? <p className="ak-backend-env-notice">Les variables d’exécution sont gérées dans les paramètres du projet ; aucun secret n’est transmis au build Dockerfile.</p> : !BACKEND_PROFILES.includes(currentProfile) ? <FrontendEnvEditor rows={form.frontendEnv || []} analysis={analysis} onChange={rows => update({frontendEnv: rows, frontendEnvTouched: true})}/> : <p className="ak-backend-env-notice">Les variables privées d’un service backend ne sont pas injectées via l’éditeur de variables frontend publiques.</p>}
           {analysis?.warnings?.length>0 && <div className="ak-analysis-warnings">{analysis.warnings.map(w=><p key={w}><Info size={15}/>{w}</p>)}</div>}
           <div className="ak-offer-header"><h3>Offre d’hébergement</h3><button className="ak-see-prices" type="button" onClick={() => navigate('/pricing')}>Comparer les tarifs <ArrowRight size={15}/></button></div>
           {API_AVAILABLE ? <div className="ak-account-offer" role="group" aria-label="Abonnement du compte en lecture seule">

@@ -295,6 +295,11 @@ def _save_state(environment,doc):
         tmp=fd.name
     os.replace(tmp,path)
 
+def _dockerfile_port_args(params, port):
+    # The broker, not user-controlled variables, owns the listening port.
+    return ['--env', 'PORT='+str(port)] if params.get('dockerfile_port') is True else []
+
+
 def _dynamic_preview(params):
     """Run a health/header probe in a disposable, networkless candidate."""
     rid = valid_id(params.get('run_id'))
@@ -340,7 +345,8 @@ def _dynamic_preview(params):
     try:
         run(['docker','run','-d','--name',name,'--network','none',*options,
              '--cpus',str(cpu/1000),'--memory',f'{memory}m','--memory-swap',f'{memory}m',
-             '--pids-limit','128','--tmpfs','/tmp:rw,noexec,nosuid,size=128m',image],timeout=18)
+             '--pids-limit','128','--tmpfs','/tmp:rw,noexec,nosuid,size=128m',
+             *_dockerfile_port_args(params, port),image],timeout=18)
         probe = Path(__file__).resolve().with_name('autokom_dynamic_checks.py').read_text(encoding='utf-8')
         # Keep the probe inside a short deadline. No proxy, redirects, exposed
         # port, host namespace, shared filesystem or external destination.
@@ -534,7 +540,9 @@ def _docker_deploy_inner(params):
           '--read-only','--tmpfs',f'/tmp:rw,noexec,nosuid,size={min(storage,256)}m',
           '--log-driver','json-file','--log-opt','max-size=10m','--log-opt','max-file=3',
           '--user','10001:10001',
-           '--env-file',str(envfile),'--restart','unless-stopped',image]
+           '--env-file',str(envfile),
+           *_dockerfile_port_args(params, port),
+           '--restart','unless-stopped',image]
     relay = None
     failure_reason = None
     try:

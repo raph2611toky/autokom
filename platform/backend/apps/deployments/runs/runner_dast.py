@@ -47,6 +47,7 @@ def process_dast_previews():
         result = request_control('runtime.dynamic.preview', {
             'run_id': str(run.pk), 'internal_port': cfg['port'], 'healthcheck': cfg['healthcheck'],
             'memory_mb': resource['memory_mb'], 'cpu_millicores': resource['cpu_millicores'],
+            **({'dockerfile_port': True} if cfg.get('method') == 'DOCKERFILE' else {}),
         }, timeout=260)
         http = result.get('http')
         if type(http) is not int or not 0 <= http <= 599:

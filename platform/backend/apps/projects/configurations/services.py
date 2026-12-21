@@ -67,6 +67,8 @@ def check_configuration(cfg):
         else:
             issues['build_method'] = 'Recette serveur non autorisée.'
     elif cfg.build_method == DeploymentConfig.BuildMethod.DOCKERFILE:
+        if not 1 <= cfg.internal_port <= 65535:
+            issues['internal_port'] = 'Port HTTP interne invalide.'
         if not cfg.dockerfile_path:
             issues['dockerfile_path'] = 'Indiquer le chemin du Dockerfile.'
         if cfg.build_command or cfg.start_command:
@@ -141,8 +143,8 @@ def check_entitlement(cfg):
                 receipt.resource_plan_id != entitlement.resource_plan_id or
                 receipt.expires_at <= timezone.now()):
             raise PermissionDenied('Abonnement de démonstration désactivé, expiré ou non valide.')
-    if not entitlement.resource_plan.is_premium and cfg.build_method not in (DeploymentConfig.BuildMethod.STATIC, DeploymentConfig.BuildMethod.AUTO):
-        raise PermissionDenied('L’offre Découverte autorise les recettes frontend approuvées, sans Dockerfile personnalisé.')
+    if not entitlement.resource_plan.is_premium and cfg.build_method not in (DeploymentConfig.BuildMethod.STATIC, DeploymentConfig.BuildMethod.AUTO, DeploymentConfig.BuildMethod.DOCKERFILE):
+        raise PermissionDenied('Méthode de compilation non autorisée pour l’offre Découverte.')
     if cfg.mode == 'DEVSECOPS' and entitlement.mode_offer.code != 'DEVSECOPS':
         raise PermissionDenied('Le mode DevSecOps nécessite une autorisation premium.')
     chosen = cfg.resource_plan or entitlement.resource_plan

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, UserCircle2, ShieldCheck } from 'lucide-react'
 import { API_AVAILABLE } from '../config/runtime.js'
-import { billingApi } from '../services/billingApi.js'
+import { billingApi, accountBillingLabel } from '../services/billingApi.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import '../styles/subscription.css'
 
@@ -20,7 +20,8 @@ export default function Account({ navigate }) {
   return <section className="ak-subscription-sheet">
     <div className="ak-subscription-header"><h1>Mon compte</h1><p>Profil et droits AUTOKOM.</p></div>
     <div className="ak-subscription-summary"><h2><UserCircle2 size={21}/> Profil</h2>
-      <p>{user?.full_name || user?.name || 'Compte AUTOKOM'}</p><p>{user?.email || ''}</p></div>
+      <p>{user?.full_name || user?.name || 'Compte AUTOKOM'}</p><p>{user?.email || ''}</p>
+      <p>Facturation : {error ? 'Indisponible' : subscription ? accountBillingLabel(subscription) : 'Chargement…'}</p></div>
     <div className="ak-subscription-summary"><h2><ShieldCheck size={21}/> Mon offre</h2>
       {error ? <p role="alert" className="feedback error">{error}</p> : !subscription ?
         <p role="status">Chargement des droits du compte…</p> : launch ? <>
@@ -34,7 +35,8 @@ export default function Account({ navigate }) {
             project.state === 'unlimited' ? 'Accès permanent' : 'En attente de première publication'}
         </p>)}
       </> : <>
-        <strong className="ak-subscription-current">{subscription.plan_name}</strong>
+        <strong className="ak-subscription-current">{subscription.plan_name}{subscription.plan === 'free' ? ' (Gratuit)' : ''}</strong>
+        {subscription.period && <p>Période : {subscription.period === 'annual' ? 'Annuelle' : 'Mensuelle'}</p>}
         {subscription.expires_at && <p>Échéance {new Date(subscription.expires_at).toLocaleDateString('fr-FR')}</p>}
       </>}
       <button type="button" className="button-outline" onClick={() => navigate('/pricing')}>

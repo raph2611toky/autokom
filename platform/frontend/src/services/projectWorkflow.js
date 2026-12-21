@@ -4,7 +4,7 @@
 import { projectsApi } from './projectsApi.js'
 import { deploymentsApi } from './deploymentsApi.js'
 import { normalizeFrontendEnv, publicEnvForFramework } from './frontendEnv.js'
-import { availableFrontendProfiles, frontendProfile, supportedFrontend, BACKEND_PROFILES } from './sourceAnalysis.js'
+import { availableFrontendProfiles, frontendProfile, supportedFrontend, BACKEND_PROFILES, DOCKERFILE_PROFILE } from './sourceAnalysis.js'
 
 export function errorText(error) {
   const raw = String(error?.message || '')
@@ -26,7 +26,7 @@ export function errorText(error) {
 }
 
 /** Les diagnostics GitHub de la sélection courante ont priorité sur les brouillons UI.
- * Ne jamais envoyer une configuration DOCKERFILE gratuite par accident.
+ * Le Dockerfile détecté est prioritaire ; une recette gérée reste sélectionnable.
  */
 export function verifiedDeploymentForm(form, analysis) {
   if (!analysis || !analysis.available || analysis.confidence === 'low') {
@@ -41,6 +41,7 @@ export function verifiedDeploymentForm(form, analysis) {
   const selected = { ...form, frontendProfile: profile, detectedKind: analysis.applicationType,
     detectedFramework: analysis.framework, detectedVite: Boolean(analysis.isVite),
     hasNpmLockfile: Boolean(analysis.hasNpmLockfile), hasDockerfile: Boolean(analysis.hasDockerfile) }
+  if (profile === DOCKERFILE_PROFILE) selected.advancedBuild = { ...form.advancedBuild, dockerfile: analysis.build.dockerfile }
   return selected
 }
 
@@ -70,8 +71,20 @@ export function toBackendConfiguration(form) {
   const path = rawSource === './' ? '' : rawSource.replace(/^\.\//, '').replace(/\/$/, '')
   if (path.startsWith('/') || (path && path.split('/').some(part => ['.', '..', ''].includes(part))) || path.includes('\\')) throw new Error('Dossier source Git invalide.')
   const profile = form.frontendProfile || advanced.profile || (form.detectedFramework === 'Next.js' ? 'next_server' : form.detectedKind === 'static' && form.detectedFramework === 'HTML / CSS / JavaScript' ? 'html' : form.detectedVite ? 'vite' : form.detectedFramework === 'React' || form.detectedFramework === 'Vue' ? 'npm_static' : '')
+  if (profile === DOCKERFILE_PROFILE) {
+    const rawPort = String(advanced.appPort ?? '8000').trim()
+    const port = Number(rawPort)
+    if (!/^\d+$/.test(rawPort) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Port HTTP interne invalide (1–65535).')
+    const mode = (form.pipelineMode || 'devops').toUpperCase()
+    if (!['DEVOPS', 'DEVSECOPS'].includes(mode)) throw new Error('Mode de pipeline invalide.')
+    return { mode, branch: form.branch, root_directory: path, build_method: 'DOCKERFILE', runtime_type: 'OTHER',
+      dockerfile_path: String(advanced.dockerfile || 'Dockerfile'), dockerfile_port: port,
+      build_command: '', start_command: '', output_directory: '', settings: {},
+      healthcheck_path: String(advanced.healthcheckPath || '/').trim(), auto_deploy: Boolean(form.autoDeploy),
+      auto_deploy_branch: form.autoDeploy ? form.branch : '', high_availability_requested: false }
+  }
   // Keep pre-existing draft behavior for manually supplied Dockerfiles. A free
-  // plan can still never finalize a custom Dockerfile without a paid entitlement.
+  // plan remains subject to server-side resource and mode checks.
   if (!profile && !form.detectedFramework) return {
     mode: (form.pipelineMode || 'devops').toUpperCase(), branch: form.branch,
     root_directory: path, build_method: 'DOCKERFILE', runtime_type: 'OTHER',
@@ -214,7 +227,7 @@ export async function saveRemoteProject(form, { onCreated = () => {}, onPreviewP
     draft = result?.configuration
   }
   if (!draft?.id) throw new Error('Le backend n’a pas confirmé la configuration.')
-  if (form.frontendEnvTouched && !BACKEND_PROFILES.includes(form.frontendProfile || form.advancedBuild?.profile)) {
+  if (form.frontendEnvTouched && configurationValues.build_method !== 'DOCKERFILE' && !BACKEND_PROFILES.includes(form.frontendProfile || form.advancedBuild?.profile)) {
     await syncFrontendVariables(projectId, envId, form.frontendEnv || [], {
       isVite: form.detectedVite, applicationType: form.detectedKind, framework: form.detectedFramework, profile: form.frontendProfile || form.advancedBuild?.profile || (form.detectedFramework === 'Next.js' ? 'next_server' : form.detectedVite ? 'vite' : 'npm_static'),
     })
@@ -251,7 +264,7 @@ export function remoteProjectToForm(detail) {
     autoDeploy: Boolean(cfg.auto_deploy),
     frontendEnv: (detail.variables || []).filter(item => /^(?:VITE_|REACT_APP_|VUE_APP_|NEXT_PUBLIC_)/.test(item.key) && !item.secret_id).map(item => ({key:item.key, value:item.value})),
     frontendEnvTouched: false,
-    advancedBuild: { healthcheckPath: cfg.healthcheck_path || '/', profile: cfg.settings?.frontend_profile || '', dockerfile: cfg.dockerfile_path || 'Dockerfile', buildCommand: cfg.build_command || '',
-      startCommand: cfg.start_command || '', outputDir: cfg.output_directory || '', appPort: cfg.internal_port || 8000 },
+    advancedBuild: { healthcheckPath: cfg.healthcheck_path || '/', profile: cfg.build_method === 'DOCKERFILE' ? DOCKERFILE_PROFILE : cfg.settings?.frontend_profile || '', dockerfile: cfg.dockerfile_path || 'Dockerfile', buildCommand: cfg.build_command || '',
+      startCommand: cfg.start_command || '', outputDir: cfg.output_directory || '', appPort: cfg.dockerfile_port || cfg.internal_port || 8000 },
   }
 }

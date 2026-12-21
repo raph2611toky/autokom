@@ -1304,10 +1304,10 @@ def main(argv=None):
     if args.mode_test or args.mode_prod or args.mode_status:
         if args.action is not None:
             parser.error('Le changement de mode ne se combine pas à une sous-commande.')
-        from autokom_app_billing_mode import switch, status, BillingModeError
+        from autokom_app_billing_mode import switch, status as billing_status, BillingModeError
         from autokom_env_manager import EnvError
         try:
-            return status() if args.mode_status else switch('test' if args.mode_test else 'prod')
+            return billing_status() if args.mode_status else switch('test' if args.mode_test else 'prod')
         except (BillingModeError, EnvError, OSError) as exc:
             raise AppError(str(exc)) from exc
     if args.action is None:

@@ -4,6 +4,12 @@ const uuid = value => {
   if (typeof value !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)) throw new TypeError('Identifiant invalide.')
   return value
 }
+export function accountBillingLabel(subscription) {
+  if (!subscription) return ''
+  if (subscription.launch_offer || subscription.plan === 'free' || !subscription.active) return 'Gratuit — aucun paiement requis'
+  if (subscription.receipt) return 'Abonnement de démonstration — aucun débit réel'
+  return 'Facturation non confirmée'
+}
 export const billingApi = Object.freeze({
   account: () => api.get('/billing/account/'),
   accountCheckout: (plan, period, key) => {

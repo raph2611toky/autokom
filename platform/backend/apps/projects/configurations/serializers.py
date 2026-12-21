@@ -17,6 +17,8 @@ class DeploymentConfigSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         if not settings.AUTOKOM_HA_ENABLED:
             data['high_availability_requested'] = False
+        if instance.build_method == DeploymentConfig.BuildMethod.DOCKERFILE:
+            data['dockerfile_port'] = instance.internal_port
         return data
 
 
@@ -31,6 +33,7 @@ class DeploymentConfigWriteSerializer(serializers.Serializer):
     build_command = serializers.CharField(max_length=500, required=False, allow_blank=True)
     start_command = serializers.CharField(max_length=500, required=False, allow_blank=True)
     output_directory = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    dockerfile_port = serializers.IntegerField(min_value=1, max_value=65535, required=False)
     healthcheck_path = serializers.CharField(max_length=250, required=False)
     auto_deploy = serializers.BooleanField(required=False)
     high_availability_requested = serializers.BooleanField(required=False)
@@ -42,7 +45,11 @@ class DeploymentConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError({
                 'high_availability_requested': 'La haute disponibilité est temporairement suspendue. Le déploiement standard sur le serveur principal reste disponible.'
             })
-        # Port listening is a server-side runtime concern, not a public API setting.
+        # Managed recipes retain their fixed ports. Only an explicit Dockerfile may choose one.
+        if 'dockerfile_port' in attrs:
+            if attrs.get('build_method') != DeploymentConfig.BuildMethod.DOCKERFILE:
+                raise serializers.ValidationError({'dockerfile_port': 'Port personnalisable uniquement avec un Dockerfile.'})
+            attrs['internal_port'] = attrs.pop('dockerfile_port')
         if attrs.get('build_method') in (DeploymentConfig.BuildMethod.STATIC, DeploymentConfig.BuildMethod.AUTO):
             profile = (attrs.get('settings') or {}).get('frontend_profile')
             backend_profiles = {'python_fastapi', 'python_flask', 'python_django', 'python_wsgi',
