@@ -41,7 +41,9 @@ class DockerfilePortTests(TestCase):
             def execute(argv, timeout=0):
                 self.assertEqual(argv[0], 'buildctl')
                 recipe_dir = Path(next(x.split('=',1)[1] for x in argv if x.startswith('dockerfile=')))
-                self.assertEqual(recipe_dir, ws)
+                self.assertNotEqual(recipe_dir, ws)
+                self.assertEqual(recipe_dir.parent.stat().st_mode & 0o777, 0o700)
+                self.assertEqual((recipe_dir / "index.html").stat().st_mode & 0o777, 0o644)
                 self.assertEqual((recipe_dir/'Dockerfile').read_text(), recipe)
                 self.assertFalse(any('build-arg:' in arg for arg in argv))
                 Path(next(x.split('dest=',1)[1] for x in argv if 'dest=' in x)).write_bytes(b'0'*2048)

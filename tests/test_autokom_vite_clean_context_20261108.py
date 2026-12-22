@@ -97,12 +97,17 @@ class ViteSourceIsolationTests(unittest.TestCase):
         self.assertFalse(seen[0].exists())
         self.assertFalse((self.artifacts/(document()['run_id']+'.tar')).exists())
 
-    def test_custom_dockerfile_flow_not_changed(self):
+    def test_custom_dockerfile_contents_preserved_in_private_context(self):
         (self.source/'Dockerfile').write_text('FROM scratch\n')
         seen=[]
         def fake_execute(args,timeout=0):
             seen.append(args)
-            self.assertIn('context='+str(self.source),args)
+            context = Path(next(v.split('=',1)[1] for v in args if v.startswith('context=')))
+            self.assertNotEqual(context, self.source)
+            self.assertEqual((context/'Dockerfile').read_text(), 'FROM scratch\n')
+            self.assertTrue((context/'node_modules').exists())
+            self.assertTrue((context/'.git').exists())
+            self.assertEqual(context.parent.stat().st_mode & 0o777, 0o700)
             output=Path(next(v.split('dest=',1)[1] for v in args if v.startswith('type=docker,')))
             output.write_bytes(b'a'*2048)
         with patch.dict(os.environ, {'WORKSPACE':str(self.source), 'AUTOKOM_ARTIFACT_DIR':str(self.artifacts)}), \

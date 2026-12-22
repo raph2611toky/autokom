@@ -595,6 +595,48 @@ def prepare_vite_build_context(source_dir, destination):
         fail('Préparation du contexte frontend impossible; vérifier les fichiers du dépôt GitHub.')
 
 
+def prepare_dockerfile_build_context(source_dir, destination):
+    """Stage Git source modes without changing the isolated Jenkins workspace.
+
+    Git only records regular/executable files; the agent's UMask=0077 is a
+    host privacy policy, not part of the customer's image. BuildKit COPY
+    preserves modes, while the runtime deliberately runs as UID 10001.
+    Keep the enclosing temporary directory private, do not follow symlinks,
+    preserve Dockerfile/.dockerignore contents and avoid widening Git metadata,
+    credential-like paths or the platform's private source marker.
+    """
+    try:
+        shutil.copytree(source_dir, destination, symlinks=True)
+        changed = 0
+        def private_mode(name):
+            return (name in {'.git', '.ssh', '.aws', '.npmrc', '.netrc', '.env', SOURCE_MARKER}
+                    or name.startswith('.env.') or name.lower().endswith(('.pem', '.key', '.p12', '.pfx')))
+
+        for directory, dirs, files in os.walk(destination, topdown=True, followlinks=False):
+            root = Path(directory)
+            # Git metadata retains its original permissions and contents for
+            # Dockerfiles that intentionally use it; never traverse it here.
+            dirs[:] = [d for d in dirs if not private_mode(d) and not (root/d).is_symlink()]
+            mode = stat.S_IMODE(root.lstat().st_mode)
+            if mode != 0o755:
+                root.chmod(0o755)
+                changed += 1
+            for name in files:
+                if private_mode(name):
+                    continue
+                item = root/name
+                mode = item.lstat().st_mode
+                if not stat.S_ISREG(mode):
+                    continue
+                canonical = 0o755 if mode & stat.S_IXUSR else 0o644
+                if stat.S_IMODE(mode) != canonical:
+                    item.chmod(canonical)
+                    changed += 1
+        return changed
+    except (OSError, shutil.Error):
+        fail('Préparation des permissions du contexte Dockerfile impossible.')
+
+
 def protect_static_html_context(destination):
     # Public static assets only; never serve source or deployment secrets.
     allowed = {'.html','.htm','.css','.js','.mjs','.json','.txt','.xml',
@@ -748,10 +790,18 @@ def build(doc):
                          *(vite_build_args if profile == 'vite' else frontend_args),
                          '--output','type=docker,name='+image_prefix+':'+rid+',dest='+str(temp)],timeout=1800)
         else:
-            execute(['buildctl','build','--frontend','dockerfile.v0',
-                     '--local','context='+str(path),'--local','dockerfile='+str(file.parent),
-                     '--opt','filename='+file.name,
-                     '--output','type=docker,name='+image_prefix+':'+rid+',dest='+str(temp)],timeout=1800)
+            # A separate 0700 parent keeps staged source inaccessible on the
+            # host even though the context carries standard Git file modes.
+            # Only the build context is normalized, never runtime privileges.
+            with tempfile.TemporaryDirectory(prefix='autokom-dockerfile-build-') as private_dir:
+                context = Path(private_dir)/'context'
+                changed = prepare_dockerfile_build_context(path, context)
+                staged_file = context/file.relative_to(path)
+                print(f'AUTOKOM_LOG: Contexte Dockerfile préparé (permissions Git normalisées : {changed}).', flush=True)
+                execute(['buildctl','build','--frontend','dockerfile.v0',
+                         '--local','context='+str(context),'--local','dockerfile='+str(staged_file.parent),
+                         '--opt','filename='+staged_file.name,
+                         '--output','type=docker,name='+image_prefix+':'+rid+',dest='+str(temp)],timeout=1800)
         if not 1024<=temp.stat().st_size<=8*1024**3:fail('Artefact Docker vide ou trop volumineux.')
         os.chmod(temp,0o640)
         os.rename(temp,dest)
