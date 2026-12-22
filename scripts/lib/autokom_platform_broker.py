@@ -371,6 +371,85 @@ def _dynamic_preview(params):
                 run(['docker','rm','-f',temporary],timeout=10)
 
 
+
+def _dockerfile_port_confirmed(name, port):
+    # The Docker CLI emits only a fixed marker, never Config.Env or secret values.
+    valid_container_name(name)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise BrokerError('AUTOKOM_CONTAINER_PORT_INVALID')
+    template = '{{range .Config.Env}}{{if eq . "PORT=' + str(port) + '"}}yes{{end}}{{end}}'
+    return run(['docker', 'container', 'inspect', name, '--format', template],
+               timeout=8, max_output=64).strip() == 'yes'
+
+
+def _healthy_http(result):
+    return 200 <= result['http'] < 400
+
+
+def _candidate_health(name, network, port, health, relay, *, egress_name=None, timeout=75):
+    """Only the verified Nginx relay can approve publication.
+
+    A direct private probe is diagnostic only. At most one reconciliation of
+    this candidate is attempted, using the existing integrity-checked ingress
+    transaction. Never change ports, expose Docker or widen network access.
+    """
+    deadline = time.monotonic() + timeout
+    attempts = 0
+    repaired = False
+    reloaded = False
+    checked_relay = False
+    last = {'http': 0, 'transport': 'timeout'}
+    while time.monotonic() < deadline:
+        last = ingress.probe_application('127.0.0.1', relay['port'], health)
+        if _healthy_http(last) and ingress.probe_relay(name, relay['port']):
+            return {'ready': True, 'relay_http': last['http'], 'relay_transport': last['transport'],
+                    'relay_reconciled': repaired, 'relay_reloaded': reloaded}
+        attempts += 1
+        if not checked_relay and attempts >= 3 and (last['http'] in (0, 502, 503, 504) or _healthy_http(last)):
+            checked_relay = True
+            candidate = {**relay, 'name': name, 'network': network, 'egress_network': egress_name}
+            # reconcile() revalidates network identity, private IPv4 and the
+            # exact generated configuration before it can reload Nginx.
+            try:
+                repaired = ingress.reconcile(candidate, execute=run, available=PROXY, enabled=ENABLED)
+            except ingress.IngressError as exc:
+                # A transient attach during a restart can settle during the
+                # existing startup window. Security/integrity failures cannot.
+                if exc.reason not in ('network_attach_pending', 'network_id_pending', 'ipv4_pending'):
+                    raise
+            else:
+                relay['container_ip'] = candidate['container_ip']
+                if repaired:
+                    logger.info('AUTOKOM_CANDIDATE_RELAY_RECONCILED')
+                elif _healthy_http(ingress.probe_application(candidate['container_ip'], port, health)):
+                    # The app is healthy directly, but the verified relay failed.
+                    # A single tested reload is safe; no config or firewall edit.
+                    run(['nginx', '-t'], timeout=12)
+                    run(['systemctl', 'reload', 'nginx'], timeout=15)
+                    reloaded = True
+                    logger.info('AUTOKOM_CANDIDATE_RELAY_RELOADED')
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(2, remaining))
+    # Revalidate before probing a candidate IP; never probe an arbitrary client
+    # destination, an address from a response header, or an external domain.
+    address = ingress.container_ipv4(name, network, run, egress_network=egress_name)
+    upstream = ingress.probe_application(address, port, health)
+    marker_ok = ingress.probe_relay(name, relay['port'])
+    if not marker_ok:
+        reason = 'healthcheck_relay_unavailable'
+    elif _healthy_http(upstream):
+        reason = 'healthcheck_relay_upstream'
+    elif upstream['http']:
+        reason = 'healthcheck_http_status'
+    else:
+        reason = 'healthcheck_upstream_unreachable'
+    return {'ready': False, 'reason': reason, 'relay_http': last['http'],
+            'relay_transport': last['transport'], 'upstream_http': upstream['http'],
+            'upstream_transport': upstream['transport'], 'relay_marker_ok': marker_ok,
+            'relay_reconciled': repaired, 'relay_reloaded': reloaded}
+
+
 def _docker_deploy(params):
     """Serialize all Docker reservations to prevent local TCP port collisions."""
     if params.get('wireguard_only') is True:
@@ -403,7 +482,7 @@ def _docker_deploy_inner(params):
     health=params.get('healthcheck','/')
     if any(type(n)!=int for n in (cpu,mem,storage,port,replicas)) or not (100<=cpu<=8000 and 128<=mem<=32768 and 128<=storage<=262144 and 1<=port<=65535 and replicas==1):
         raise BrokerError('Ressources invalides ou haute disponibilité non disponible.')
-    if not isinstance(health,str) or not health.startswith('/') or len(health)>128 or any(x in health for x in ('?','#','%','\\','\r','\n')):
+    if not ingress.valid_health_path(health):
         raise BrokerError('Healthcheck invalide.')
     ingress.preflight(run, PROXY, ENABLED)
     current=_load_state(environment)
@@ -545,11 +624,17 @@ def _docker_deploy_inner(params):
            '--restart','unless-stopped',image]
     relay = None
     failure_reason = None
+    health_diagnostic = {'expected_port': port}
     try:
         try:
             run(argv,timeout=60)
         finally:
             envfile.unlink(missing_ok=True)  # secrets are never kept as host .env files after create
+        if params.get('dockerfile_port') is True:
+            health_diagnostic['port_injected'] = _dockerfile_port_confirmed(name, port)
+            if not health_diagnostic['port_injected']:
+                failure_reason = 'healthcheck_port_not_injected'
+                raise BrokerError('AUTOKOM_CONTAINER_PORT_INJECTION_FAILED: Le port Dockerfile configuré est absent du conteneur.')
         # Nginx owns the trusted loopback listener. Customer has NO published ports.
         try:
             relay = ingress.create(name, network, port, execute=run, available=PROXY, enabled=ENABLED, egress_network=egress_name)
@@ -560,19 +645,18 @@ def _docker_deploy_inner(params):
                            exc.reason, stack_role if stack_role else 'single')
             raise
         external_port = relay['port']
-        from urllib.request import build_opener
-        health_opener = build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-        deadline=time.monotonic()+75
-        while time.monotonic()<deadline:
-            try:
-                req=Request(f'http://127.0.0.1:{external_port}{health}',headers={'Host':'localhost'})
-                with health_opener.open(req,timeout=2) as resp:
-                    if 200<=resp.status<400:break
-            except Exception:pass
-            time.sleep(2)
-        else:
-            failure_reason = 'healthcheck_no_http'
-            raise BrokerError('AUTOKOM_CONTAINER_HEALTHCHECK_FAILED: L’application ne répond pas sur son port interne. '                               'Consulter le diagnostic du run ; ancienne version conservée.')
+        try:
+            health_diagnostic.update(_candidate_health(name, network, port, health, relay,
+                                                       egress_name=egress_name))
+        except ingress.IngressError as exc:
+            failure_reason = exc.reason
+            raise
+        if not health_diagnostic['ready']:
+            failure_reason = health_diagnostic['reason']
+            logger.warning('AUTOKOM_CANDIDATE_HEALTH_FAILED reason=%s relay_http=%d upstream_http=%d',
+                           failure_reason, health_diagnostic['relay_http'], health_diagnostic['upstream_http'])
+            raise BrokerError('AUTOKOM_CONTAINER_HEALTHCHECK_FAILED: Le contrôle HTTP interne a échoué. '
+                              'Consulter le diagnostic du run ; ancienne version conservée.')
         previous=_load_state(environment)
         cloud_delivery = ha_feature_enabled() and params.get('cloud_delivery_requested') is True
         doc={'environment_id':environment,'run_id':rid,'internal_port':port,'port':external_port,
@@ -608,7 +692,7 @@ def _docker_deploy_inner(params):
         # Snapshot the failed run BEFORE docker rm -f destroys its evidence.
         try:
             capture_customer_diagnostics(STATE, environment, rid, name,
-                                         failure='container_start_or_health', reason=failure_reason)
+                                         failure='container_start_or_health', reason=failure_reason, health=health_diagnostic)
         except Exception:
             logger.warning('AUTOKOM_CUSTOMER_DIAGNOSTIC_CAPTURE_FAILED run=%s', rid)
         if relay is not None:

@@ -330,6 +330,40 @@ def poll_one(client, run_id):
                             str(exit_code) if type(exit_code) is int else 'inconnu')+
                             ' · OOM='+('oui' if diagnostic.get('oom_killed') else 'non'), level='DETAIL')
                         add_customer_trace(run, 'release', 'docker', 'Résultat de l’inspection du conteneur enregistré avant le nettoyage de la tentative.')
+                        health = diagnostic.get('health')
+                        if isinstance(health, dict):
+                            expected = health.get('expected_port')
+                            if type(expected) is int and 1 <= expected <= 65535:
+                                add_customer_trace(run, 'release', 'docker', f'Port HTTP interne attendu : {expected}.')
+                            if type(health.get('port_injected')) is bool:
+                                add_customer_trace(run, 'release', 'docker', 'Injection de PORT : ' +
+                                                   ('confirmée.' if health['port_injected'] else 'non confirmée.'))
+                            for key, label in (('relay_http', 'Relais HTTP'), ('upstream_http', 'Application (accès privé)')):
+                                code = health.get(key)
+                                if type(code) is int and (code == 0 or 100 <= code <= 599):
+                                    transport = health.get(key.replace('_http', '_transport'))
+                                    transport_labels = {'refused': 'connexion refusée', 'timeout': 'délai dépassé',
+                                                        'network_error': 'erreur réseau', 'protocol_error': 'réponse HTTP invalide',
+                                                        'invalid_endpoint': 'destination invalide'}
+                                    detail = transport_labels.get(transport, 'aucune réponse HTTP') if isinstance(transport, str) else 'aucune réponse HTTP'
+                                    add_customer_trace(run, 'release', 'broker', label + ' : ' +
+                                                       (f'HTTP {code}.' if code else detail + '.'))
+                            if health.get('relay_reconciled') is True or health.get('relay_reloaded') is True:
+                                add_customer_trace(run, 'release', 'broker', 'Relais Nginx réconcilié ou rechargé automatiquement ; contrôle HTTP répété.')
+                            listener = health.get('listener')
+                            if listener in ('present', 'absent'):
+                                add_customer_trace(run, 'release', 'docker', 'Écoute TCP sur le port attendu : ' +
+                                                   ('détectée.' if listener == 'present' else 'non détectée.'))
+                        explanations = {
+                            'healthcheck_port_not_injected': 'La variable PORT attendue n’a pas été confirmée dans le conteneur Dockerfile.',
+                            'healthcheck_relay_unavailable': 'Le relais local Nginx n’a pas pu être validé. Aucune exposition directe du conteneur n’a été autorisée.',
+                            'healthcheck_relay_upstream': 'L’application répond en privé mais le relais Nginx ne transmet pas une réponse valide.',
+                            'healthcheck_http_status': 'L’application répond mais refuse le contrôle HTTP. Vérifier le chemin de santé et les règles d’accès de l’application.',
+                            'healthcheck_upstream_unreachable': 'L’application ne répond pas sur le port HTTP attendu. Vérifier son écoute sur 0.0.0.0, le port et le démarrage.',
+                        }
+                        reason = diagnostic.get('reason')
+                        if isinstance(reason, str) and reason in explanations:
+                            add_customer_trace(run, 'release', 'broker', explanations[reason])
                         for line in diagnostic.get('lines', [])[:24]:
                             if isinstance(line,str) and len(line)<=260:
                                 add_log(run, 'AUTOKOM_TRACE:release:application:'+line, level='DETAIL')

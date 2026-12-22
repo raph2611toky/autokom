@@ -24,7 +24,10 @@ _REASONS = frozenset({'network_attach_pending', 'network_id_pending', 'ipv4_pend
                       'unexpected_networks', 'network_endpoint_invalid',
                       'network_id_mismatch', 'ipv4_invalid',
                       'ipv6_not_supported', 'ipv4_not_private',
-                      'ipv4_outside_subnet', 'healthcheck_no_http'})
+                      'ipv4_outside_subnet', 'healthcheck_no_http',
+                      'healthcheck_port_not_injected', 'healthcheck_relay_unavailable',
+                      'healthcheck_relay_upstream', 'healthcheck_http_status',
+                      'healthcheck_upstream_unreachable'})
 # Positive list of *diagnostic formats*, not a generic Docker-log pass-through.
 _ALLOWED = (
     re.compile(r'^(?:ModuleNotFoundError|ImportError|SyntaxError|NameError|TypeError|AttributeError|RuntimeError|ValueError|OSError|FileNotFoundError|PermissionError): .{1,220}$'),
@@ -75,7 +78,72 @@ def _read_docker(container, command, timeout=8):
         return ''
 
 
-def capture(root, environment, run_id, container, *, failure='healthcheck', reason=None):
+
+_TRANSPORTS = frozenset({'http', 'refused', 'timeout', 'protocol_error', 'network_error', 'invalid_endpoint'})
+
+
+def _safe_health(data):
+    """Expose only numerical statuses and fixed labels, never addresses or headers."""
+    if not isinstance(data, dict):
+        return {}
+    clean = {}
+    port = data.get('expected_port')
+    if type(port) is int and 1 <= port <= 65535:
+        clean['expected_port'] = port
+    for key in ('relay_http', 'upstream_http'):
+        value = data.get(key)
+        if type(value) is int and (value == 0 or 100 <= value <= 599):
+            clean[key] = value
+    for key in ('relay_transport', 'upstream_transport'):
+        value = data.get(key)
+        if isinstance(value, str) and value in _TRANSPORTS:
+            clean[key] = value
+    for key in ('port_injected', 'relay_marker_ok', 'relay_reconciled', 'relay_reloaded'):
+        if type(data.get(key)) is bool:
+            clean[key] = data[key]
+    listener = data.get('listener')
+    if isinstance(listener, str) and listener in ('present', 'absent', 'unknown'):
+        clean['listener'] = listener
+    return clean
+
+
+def _listener_status(container, port):
+    """Best-effort, read-only socket table check in the candidate's namespace.
+
+    No docker exec, port scan, new capability or listener enumeration is exposed.
+    Restricted /proc access remains respected; absence is reported only if both
+    tables are readable and the Docker process identity is unchanged.
+    """
+    if type(port) is not int or not 1 <= port <= 65535:
+        return 'unknown'
+    command = ['inspect', '--format', '{{.State.Pid}}']
+    pid = _read_docker(container, command).strip()
+    if not re.fullmatch(r'[1-9][0-9]{0,9}', pid):
+        return 'unknown'
+    found = False
+    try:
+        for table in ('tcp', 'tcp6'):
+            with (Path('/proc') / pid / 'net' / table).open(encoding='ascii') as stream:
+                data = stream.read(1024 * 1024 + 1)
+            if len(data) > 1024 * 1024:
+                return 'unknown'
+            rows = data.splitlines()
+            if not rows or 'local_address' not in rows[0]:
+                return 'unknown'
+            for line in rows[1:]:
+                cols = line.split()
+                if len(cols) < 4 or ':' not in cols[1]:
+                    return 'unknown'
+                if cols[3] == '0A' and int(cols[1].rsplit(':', 1)[1], 16) == port:
+                    found = True
+        if _read_docker(container, command).strip() != pid:
+            return 'unknown'
+    except (OSError, ValueError, UnicodeError):
+        return 'unknown'
+    return 'present' if found else 'absent'
+
+
+def capture(root, environment, run_id, container, *, failure='healthcheck', reason=None, health=None):
     """Capture before rollback removes the failed container; no raw logs persist."""
     root = Path(root)
     result = {'environment_id': environment, 'run_id': run_id,
@@ -94,6 +162,12 @@ def capture(root, environment, run_id, container, *, failure='healthcheck', reas
             result['oom_killed'] = state.get('OOMKilled') is True
         except (TypeError, ValueError, AttributeError):
             pass
+    metadata = _safe_health(health)
+    if metadata:
+        if (reason == 'healthcheck_upstream_unreachable' and result['container_status'] == 'running'
+                and 'expected_port' in metadata):
+            metadata['listener'] = _listener_status(container, metadata['expected_port'])
+        result['health'] = metadata
     raw_logs = _read_docker(container, ['logs', '--tail', '90', '--timestamps'], timeout=12)
     result['lines'] = [line for line in (safe_log_line(x) for x in raw_logs[-28000:].splitlines()) if line][-24:]
     directory = root / 'diagnostics'
@@ -124,5 +198,6 @@ def read(root, environment, run_id):
             'category': data.get('category','unknown'),
             'container_status': data.get('container_status','unknown'),
             'reason': data.get('reason') if data.get('reason') in _REASONS else None,
+            'health': _safe_health(data.get('health')),
             'exit_code': data.get('exit_code'), 'oom_killed': data.get('oom_killed') is True,
             'lines': [x for x in data.get('lines', [])[:24] if isinstance(x,str) and safe_log_line(x) == x]}
